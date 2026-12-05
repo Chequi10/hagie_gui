@@ -319,7 +319,11 @@ bool ZedSvoPointCloudSource::seekFrame(std::size_t index)
     }
 
     Vision3DProcessor::PointCloud cloud;
-    cloud.reserve(std::size_t(dw) * dh);
+    static constexpr int SAMPLE_STEP = 2;
+
+    cloud.reserve(
+        std::size_t((dw + SAMPLE_STEP - 1) / SAMPLE_STEP) *
+        ((dh + SAMPLE_STEP - 1) / SAMPLE_STEP));
 
     const auto* imagePtr =
         impl_->image.getPtr<sl::uchar4>(sl::MEM::CPU);
@@ -372,6 +376,11 @@ bool ZedSvoPointCloudSource::seekFrame(std::size_t index)
 
             depthRow[x] = quint16(
                 std::clamp(p.x, 1.0f, 65535.0f));
+
+            // Submuestreo exclusivo de la nube 3D.
+            if (x % SAMPLE_STEP != 0 ||
+                y % SAMPLE_STEP != 0)
+                continue;
 
             Vision3DProcessor::Point3D point;
 
