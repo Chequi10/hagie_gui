@@ -64,7 +64,11 @@ void HeightTrendWidget::addSample(
     double encoder_mm,
     double current_up_ma,
     double current_down_ma,
-    bool current_valid
+    bool current_valid,
+    bool target_valid,
+    bool encoder_valid,
+    double p95_mm,
+    bool p95_valid
 )
 {
     if (body < 0 ||
@@ -87,6 +91,10 @@ void HeightTrendWidget::addSample(
     sample.current_up_ma = current_up_ma;
     sample.current_down_ma = current_down_ma;
     sample.current_valid = current_valid;
+    sample.target_valid = target_valid;
+    sample.encoder_valid = encoder_valid;
+    sample.p95_mm = p95_mm;
+    sample.p95_valid = p95_valid;
 
     samples[body].push_back(sample);
 
@@ -154,9 +162,15 @@ void HeightTrendWidget::paintEvent(
     );
 
 
+    if (anticipationMode && selectedBody == 5)
+    {
+        paintAnticipation(painter);
+        return;
+    }
+
     const int leftMargin   = 85;
     const int rightMargin  = 85;
-    const int topMargin    = 30;
+    const int topMargin = 55;
     const int bottomMargin = 35;
 
 
@@ -285,31 +299,30 @@ if (autoScale)
             }
 
 
-            minValue =
-                std::min(
-                    minValue,
-                    std::min(
-                        sample.target_mm,
-                        sample.encoder_mm
-                    )
-                );
+            if (sample.p95_valid)
+            {
+                minValue = std::min(minValue, sample.p95_mm);
+                maxValue = std::max(maxValue, sample.p95_mm);
+            }
 
+            if (sample.target_valid)
+            {
+                minValue = std::min(minValue, sample.target_mm);
+                maxValue = std::max(maxValue, sample.target_mm);
+            }
 
-            maxValue =
-                std::max(
-                    maxValue,
-                    std::max(
-                        sample.target_mm,
-                        sample.encoder_mm
-                    )
-                );
+            if (sample.encoder_valid)
+            {
+                minValue = std::min(minValue, sample.encoder_mm);
+                maxValue = std::max(maxValue, sample.encoder_mm);
+            }
         }
 
 
-        if (minValue >
-            maxValue)
+        if (minValue > maxValue)
         {
-            return;
+            minValue = fixedMinMm;
+            maxValue = fixedMaxMm;
         }
 
 
@@ -494,6 +507,40 @@ if (autoScale)
     */
     painter.save();
     painter.setClipRect(graphRect); 
+    // P95 original, sin filtro temporal.
+    QPainterPath p95Path;
+    bool p95Started = false;
+
+    for (const Sample &sample : bodySamples)
+    {
+        if (sample.time_ms < visibleStart)
+            continue;
+
+        if (!sample.p95_valid)
+        {
+            p95Started = false;
+            continue;
+        }
+
+        const QPointF point(
+            mapX(sample.time_ms),
+            mapY(sample.p95_mm)
+        );
+
+        if (!p95Started)
+        {
+            p95Path.moveTo(point);
+            p95Started = true;
+        }
+        else
+        {
+            p95Path.lineTo(point);
+        }
+    }
+
+    painter.setPen(QPen(QColor(220, 0, 220), 1.5));
+    painter.drawPath(p95Path);
+
     QPainterPath targetPath;
 
     bool targetStarted =
@@ -508,6 +555,12 @@ if (autoScale)
             continue;
         }
 
+
+        if (!sample.target_valid)
+        {
+            targetStarted = false;
+            continue;
+        }
 
         QPointF point(
             mapX(sample.time_ms),
@@ -556,6 +609,12 @@ if (autoScale)
             continue;
         }
 
+
+        if (!sample.encoder_valid)
+        {
+            encoderStarted = false;
+            continue;
+        }
 
         QPointF point(
             mapX(sample.time_ms),
@@ -633,44 +692,27 @@ if (autoScale)
 
 
     /*
-     * Leyenda.
+     * Leyenda fuera del area de curvas.
      */
-    painter.setFont(
-        QWidget::font()
-    );
+    painter.setFont(QWidget::font());
 
+    const int legendY = graphRect.top() - 12;
+    const int legendX = graphRect.left();
 
-    painter.setPen(
-        QColor(220, 40, 40)
-    );
+    painter.setPen(QColor(220, 0, 220));
+    painter.drawText(legendX, legendY, "P95 original");
 
-    painter.drawText(
-        graphRect.left() + 10,
-        graphRect.top() + 20,
-        "Objetivo 3D"
-    );
+    painter.setPen(QColor(220, 40, 40));
+    painter.drawText(legendX + 120, legendY, "Objetivo 3D");
 
+    painter.setPen(QColor(30, 90, 220));
+    painter.drawText(legendX + 240, legendY, "Encoder");
 
-    painter.setPen(
-        QColor(30, 90, 220)
-    );
+    painter.setPen(QColor(0, 155, 70));
+    painter.drawText(legendX + 330, legendY, "SUBIR (mA)");
 
-    painter.drawText(
-        graphRect.left() + 120,
-        graphRect.top() + 20,
-        "Encoder"
-    );
-
-
-    if (true)
-    {
-        painter.setPen(QColor(0, 155, 70));
-        painter.drawText(graphRect.left() + 220, graphRect.top() + 20,
-                         "SUBIR (mA)");
-        painter.setPen(QColor(230, 135, 20));
-        painter.drawText(graphRect.left() + 335, graphRect.top() + 20,
-                         "BAJAR (mA)");
-    }
+    painter.setPen(QColor(230, 135, 20));
+    painter.drawText(legendX + 445, legendY, "BAJAR (mA)");
 
     /*
      * Escala temporal.
@@ -706,4 +748,446 @@ if (autoScale)
         Qt::AlignVCenter,
         "AHORA"
     );
+}
+
+void HeightTrendWidget::setAnticipationMode(bool enabled)
+{
+    if (anticipationMode == enabled)
+        return;
+
+    anticipationMode = enabled;
+    clearAnticipation();
+}
+
+void HeightTrendWidget::clearAnticipation()
+{
+    anticipationSamples.clear();
+    update();
+}
+
+void HeightTrendWidget::addAnticipationSample(
+    const AnticipationSample &sample)
+{
+    if (!anticipationSamples.isEmpty() &&
+        sample.time_ms <
+            anticipationSamples.back().time_ms)
+    {
+        anticipationSamples.clear();
+    }
+
+    if (!anticipationSamples.isEmpty() &&
+        sample.time_ms ==
+            anticipationSamples.back().time_ms)
+    {
+        anticipationSamples.back() = sample;
+    }
+    else
+    {
+        anticipationSamples.push_back(sample);
+    }
+
+    const qint64 oldest =
+        sample.time_ms - 1800000;
+
+    while (!anticipationSamples.isEmpty() &&
+           anticipationSamples.front().time_ms < oldest)
+    {
+        anticipationSamples.removeFirst();
+    }
+
+    if (selectedBody == 5)
+        update();
+}
+
+void HeightTrendWidget::paintAnticipation(
+    QPainter &painter)
+{
+    const QRect graph(
+        85, 80,
+        width() - 110,
+        height() - 185);
+
+    if (graph.width() <= 0 ||
+        graph.height() <= 0)
+        return;
+
+    painter.setPen(palette().text().color());
+
+    painter.drawText(
+        QRect(0, 0, width(), 24),
+        Qt::AlignCenter,
+        "ANTICIPACION 3D - CUERPO 6 (SVO2)");
+
+    struct Curve
+    {
+        double AnticipationSample::*value;
+        bool AnticipationSample::*valid;
+        QColor color;
+        const char *name;
+    };
+
+    const Curve curves[] = {
+        {&AnticipationSample::p95_mm,
+         &AnticipationSample::p95_valid,
+         QColor(220, 0, 220), "P95 bruto"},
+
+        {&AnticipationSample::vision_mm,
+         nullptr,
+         QColor(220, 40, 40), "Vision filtrada"},
+
+        {&AnticipationSample::crop_mm,
+         &AnticipationSample::crop_valid,
+         QColor(0, 155, 70), "Cultivo en corte"},
+
+        {&AnticipationSample::target_mm,
+         &AnticipationSample::target_valid,
+         QColor(0, 170, 200), "Objetivo V5"},
+
+        {&AnticipationSample::encoder_mm,
+         nullptr,
+         QColor(30, 90, 220), "Encoder virtual"}
+    };
+
+    int legendX = graph.left();
+    int legendY = 40;
+
+    for (const auto &curve : curves)
+    {
+        if (!anticipationCurveVisible[&curve - curves])
+            continue;
+
+        const QString name =
+            QString::fromLatin1(curve.name);
+
+        const int itemWidth =
+            painter.fontMetrics().horizontalAdvance(name)
+            + 35;
+
+        if (legendX + itemWidth > graph.right())
+        {
+            legendX = graph.left();
+            legendY += 20;
+        }
+
+        painter.setPen(QPen(curve.color, 2));
+        painter.drawLine(
+            legendX, legendY - 4,
+            legendX + 16, legendY - 4);
+
+        painter.drawText(
+            legendX + 21, legendY, name);
+
+        legendX += itemWidth;
+    }
+
+    painter.setPen(palette().text().color());
+    painter.drawRect(graph);
+
+    if (anticipationSamples.isEmpty())
+    {
+        painter.drawText(
+            graph, Qt::AlignCenter,
+            "Esperando datos SVO2");
+        return;
+    }
+
+    const auto &last = anticipationSamples.back();
+
+    const qint64 now = last.time_ms;
+
+    const double windowMs =
+        visibleWindowSeconds * 1000.0;
+
+    const double start = now - windowMs;
+
+    double minValue = fixedMinMm;
+    double maxValue = fixedMaxMm;
+
+    if (autoScale)
+    {
+        minValue =
+            std::numeric_limits<double>::max();
+
+        maxValue =
+            std::numeric_limits<double>::lowest();
+
+        for (const auto &sample : anticipationSamples)
+        {
+            if (sample.time_ms < start)
+                continue;
+
+            for (const auto &curve : curves)
+            {
+                if (!anticipationCurveVisible[&curve - curves])
+                    continue;
+
+                if (curve.valid &&
+                    !(sample.*(curve.valid)))
+                    continue;
+
+                const double value =
+                    sample.*(curve.value);
+
+                minValue = std::min(minValue, value);
+                maxValue = std::max(maxValue, value);
+            }
+        }
+
+        if (minValue > maxValue)
+        {
+            painter.setPen(palette().text().color());
+
+            painter.drawText(
+                graph, Qt::AlignCenter,
+                "Sin curvas visibles o datos validos");
+
+            return;
+        }
+
+        const double center =
+            (minValue + maxValue) / 2.0;
+
+        const double range =
+            std::max(50.0, maxValue - minValue);
+
+        minValue = std::max(
+            0.0, center - range * 0.65);
+
+        maxValue = center + range * 0.65;
+    }
+
+    const auto mapX = [&](qint64 time)
+    {
+        return graph.left() +
+            (time - start) / windowMs *
+            graph.width();
+    };
+
+    const auto mapY = [&](double value)
+    {
+        return graph.bottom() -
+            (value - minValue) /
+            (maxValue - minValue) *
+            graph.height();
+    };
+
+    for (int i = 0; i <= 5; ++i)
+    {
+        const double value =
+            minValue +
+            (maxValue - minValue) * i / 5.0;
+
+        const int y = static_cast<int>(mapY(value));
+
+        painter.setPen(
+            QPen(QColor(160, 160, 160),
+                 1, Qt::DashLine));
+
+        painter.drawLine(
+            graph.left(), y,
+            graph.right(), y);
+
+        painter.setPen(palette().text().color());
+
+        painter.drawText(
+            QRect(0, y - 10, 78, 20),
+            Qt::AlignRight | Qt::AlignVCenter,
+            QString::number(value, 'f', 0) + " mm");
+    }
+
+    painter.save();
+    painter.setClipRect(graph);
+
+    for (const auto &curve : curves)
+    {
+        if (!anticipationCurveVisible[&curve - curves])
+            continue;
+
+        QPainterPath path;
+        bool started = false;
+
+        for (const auto &sample : anticipationSamples)
+        {
+            if (sample.time_ms < start)
+                continue;
+
+            if (curve.valid &&
+                !(sample.*(curve.valid)))
+            {
+                started = false;
+                continue;
+            }
+
+            const QPointF point(
+                mapX(sample.time_ms),
+                mapY(sample.*(curve.value)));
+
+            if (!started)
+            {
+                path.moveTo(point);
+                started = true;
+            }
+            else
+            {
+                path.lineTo(point);
+            }
+        }
+
+        painter.setPen(QPen(curve.color, 2));
+        painter.drawPath(path);
+    }
+
+    painter.restore();
+    painter.setPen(palette().text().color());
+
+    painter.drawText(
+        graph.left(),
+        graph.bottom() + 20,
+        QString("-%1 s").arg(visibleWindowSeconds));
+
+    painter.drawText(
+        QRect(graph.right() - 100,
+              graph.bottom() + 5, 100, 20),
+        Qt::AlignRight,
+        "AHORA");
+
+    // Estadisticas de seguimiento de la ventana visible.
+    int validCount = 0;
+    int withinTolerance = 0;
+
+    double sumAbsolute = 0.0;
+    double sumSquared = 0.0;
+
+    double maxPositive = 0.0;
+    double maxNegative = 0.0;
+
+    for (const auto &sample : anticipationSamples)
+    {
+        if (sample.time_ms < start ||
+            !sample.crop_valid ||
+            !std::isfinite(sample.error_mm))
+        {
+            continue;
+        }
+
+        const double error = sample.error_mm;
+
+        ++validCount;
+
+        sumAbsolute += std::abs(error);
+        sumSquared += error * error;
+
+        maxPositive = std::max(maxPositive, error);
+        maxNegative = std::min(maxNegative, error);
+
+        if (std::abs(error) <= 10.0)
+            ++withinTolerance;
+    }
+
+    const auto formatMm = [](double value)
+    {
+        return QString::number(value, 'f', 1) + " mm";
+    };
+
+    const QString instant =
+        last.crop_valid &&
+        std::isfinite(last.error_mm)
+        ? formatMm(last.error_mm)
+        : QString("-- mm");
+
+    const QString mae =
+        validCount > 0
+        ? formatMm(sumAbsolute / validCount)
+        : QString("-- mm");
+
+    const QString rms =
+        validCount > 0
+        ? formatMm(std::sqrt(sumSquared / validCount))
+        : QString("-- mm");
+
+    const QString positive =
+        validCount > 0
+        ? formatMm(maxPositive)
+        : QString("-- mm");
+
+    const QString negative =
+        validCount > 0
+        ? formatMm(maxNegative)
+        : QString("-- mm");
+
+    const QString tolerance =
+        validCount > 0
+        ? QString::number(
+            100.0 * withinTolerance / validCount,
+            'f', 1) + " %"
+        : QString("-- %");
+
+    const QString labels[] = {
+        "Error instantaneo",
+        "Error medio absoluto",
+        "Error RMS",
+        "Maximo positivo",
+        "Maximo negativo",
+        "Dentro de +/-10 mm"
+    };
+
+    const QString values[] = {
+        instant,
+        mae,
+        rms,
+        positive,
+        negative,
+        tolerance
+    };
+
+    const int panelTop = graph.bottom() + 30;
+    const int cellWidth = graph.width() / 3;
+
+    painter.save();
+
+    const QFont normalFont = painter.font();
+
+    QFont valueFont = normalFont;
+    valueFont.setBold(true);
+
+    for (int i = 0; i < 6; ++i)
+    {
+        const int column = i % 3;
+        const int row = i / 3;
+
+        const int x =
+            graph.left() + column * cellWidth;
+
+        const int y =
+            panelTop + row * 40;
+
+        painter.setFont(normalFont);
+        painter.setPen(palette().text().color());
+
+        painter.drawText(
+            QRect(x, y, cellWidth, 18),
+            Qt::AlignCenter,
+            labels[i]);
+
+        painter.setFont(valueFont);
+
+        painter.drawText(
+            QRect(x, y + 18, cellWidth, 20),
+            Qt::AlignCenter,
+            values[i]);
+    }
+
+    painter.restore();
+}
+
+
+void HeightTrendWidget::setAnticipationCurveVisible(
+    int curve, bool visible)
+{
+    if (curve < 0 || curve >= 5)
+        return;
+
+    anticipationCurveVisible[curve] = visible;
+
+    update();
 }

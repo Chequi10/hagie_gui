@@ -4,6 +4,7 @@
 
 #include <array>
 #include <atomic>
+#include <mutex>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -242,8 +243,19 @@ public:
     struct TemporalFilterConfig
     {
         bool enabled = true;
-
         float alpha = 0.25f;
+
+        bool median_enabled = false;
+        bool adaptive_enabled = false;
+
+        float threshold_small_mm = 20.0f;
+        float threshold_medium_mm = 50.0f;
+        float threshold_large_mm = 100.0f;
+
+        float alpha_small = 0.15f;
+        float alpha_medium = 0.25f;
+        float alpha_large = 0.50f;
+        float alpha_maximum = 0.80f;
     };
 
 
@@ -363,7 +375,8 @@ public:
     VisionHeightSource::VisionResult
     processPointCloud(
         std::size_t camera,
-        const PointCloud& cloud
+        const PointCloud& cloud,
+        uint64_t captureTimestampMs = 0
     ) const;
 
     bool getDetectionPosition3D(
@@ -460,7 +473,31 @@ private:
 
     std::atomic<int> regionVisualizationBody {-1};
 
+    mutable std::mutex temporalFilterMutex;
+
     TemporalFilterConfig temporalFilterConfig;
+
+    mutable std::array<uint64_t, BODY_COUNT>
+        lastFilterCapture {};
+
+    mutable std::array<uint16_t, BODY_COUNT>
+        lastFilterInput {};
+
+    mutable std::array<uint16_t, BODY_COUNT>
+        lastFilterOutput {};
+
+    mutable std::array<int, BODY_COUNT>
+        lastFilterCamera {};
+
+    mutable std::array<
+        std::array<float, 3>,
+        BODY_COUNT
+    > medianHistory {};
+
+    mutable std::array<
+        std::size_t,
+        BODY_COUNT
+    > medianSampleCount {};
 
     mutable std::array<
         float,
@@ -541,7 +578,8 @@ private:
     VisionHeightSource::BodyVisionResult
     applyTemporalFilter(
         std::size_t body,
-        const VisionHeightSource::BodyVisionResult& input
+        const VisionHeightSource::BodyVisionResult& input,
+        uint64_t captureTimestampMs = 0
     ) const;
 };
 

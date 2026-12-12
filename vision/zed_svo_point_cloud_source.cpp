@@ -406,6 +406,15 @@ bool ZedSvoPointCloudSource::seekFrame(std::size_t index)
     cloud_ = std::move(cloud);
 
     orientation_ = frameOrientation;
+
+    // Identificar discontinuidades de reproduccion.
+    if (frameCaptureTimestampMs_ == 0 ||
+        index < index_ ||
+        (index > index_ && index - index_ > 1))
+    {
+        ++playbackGeneration_;
+    }
+
     index_ = index;
 
     {

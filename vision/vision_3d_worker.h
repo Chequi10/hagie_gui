@@ -48,6 +48,26 @@ public:
 
     ~Vision3DWorker();
 
+    struct PerformanceStats
+    {
+        bool valid = false;
+
+        double acquisitionFps = 0.0;
+        double processingFps = 0.0;
+
+        double acquisitionMs = 0.0;
+        double processingMs = 0.0;
+        double visualizationMs = 0.0;
+        double totalMs = 0.0;
+
+        std::size_t pointCount = 0;
+        std::uint64_t updatedMs = 0;
+    };
+
+    PerformanceStats getPerformanceStats(
+        std::size_t camera) const;
+
+
     struct SynchronizedFrame
     {
         RgbFrameSource::Frame rgb;
@@ -230,6 +250,13 @@ private:
         CAMERA_COUNT
     > pointCloudSources {};
 
+    // Seguimiento de fotogramas SVO2.
+    std::array<std::size_t, CAMERA_COUNT>
+        lastSvoFrame {};
+
+    std::array<bool, CAMERA_COUNT>
+        lastSvoFrameValid {};
+
     /*
     * Última nube válida recibida
     * de cada cámara 3D frontal.
@@ -258,6 +285,27 @@ private:
      * HILO
      * ========================================================
      */
+
+    struct PerformanceAccumulator
+    {
+        std::chrono::steady_clock::time_point windowStart {};
+        std::uint64_t lastCapture = 0;
+        std::size_t captures = 0;
+        std::size_t processed = 0;
+
+        double acquisitionSum = 0.0;
+        double processingSum = 0.0;
+        double visualizationSum = 0.0;
+        double totalSum = 0.0;
+    };
+
+    mutable std::mutex performanceMutex;
+
+    std::array<PerformanceStats, CAMERA_COUNT>
+        performanceStats {};
+
+    std::array<PerformanceAccumulator, CAMERA_COUNT>
+        performanceAccumulators {};
 
     mutable std::mutex synchronizedFrameMutex;
 

@@ -4,6 +4,8 @@
 #include <QVector>
 #include <QElapsedTimer>
 
+class QPainter;
+
 class HeightTrendWidget : public QWidget
 {
     Q_OBJECT
@@ -17,8 +19,38 @@ public:
         double encoder_mm,
         double current_up_ma = 0.0,
         double current_down_ma = 0.0,
-        bool current_valid = false
+        bool current_valid = false,
+        bool target_valid = true,
+        bool encoder_valid = true,
+        double p95_mm = 0.0,
+        bool p95_valid = false
     );
+
+    struct AnticipationSample
+    {
+        qint64 time_ms = 0;
+
+        double p95_mm = 0.0;
+        double vision_mm = 0.0;
+        double crop_mm = 0.0;
+        double target_mm = 0.0;
+        double encoder_mm = 0.0;
+        double error_mm = 0.0;
+
+        bool p95_valid = false;
+        bool crop_valid = false;
+        bool target_valid = false;
+    };
+
+    void addAnticipationSample(
+        const AnticipationSample &sample);
+
+    void clearAnticipation();
+
+    void setAnticipationMode(bool enabled);
+
+    void setAnticipationCurveVisible(
+        int curve, bool visible);
 
     void setSelectedBody(
         int body
@@ -51,12 +83,27 @@ private:
         double current_up_ma;
         double current_down_ma;
         bool current_valid;
+        bool target_valid;
+        bool encoder_valid;
+        double p95_mm;
+        bool p95_valid;
     };
 
     // HAGIE_AX020800_TREND_V1: OUT1/OUT2 solo para cuerpo 1.
     static constexpr int BODY_COUNT = 6;
 
     QVector<Sample> samples[BODY_COUNT];
+
+    QVector<AnticipationSample>
+        anticipationSamples;
+
+    bool anticipationMode = false;
+
+    bool anticipationCurveVisible[5] = {
+        true, true, true, true, true
+    };
+
+    void paintAnticipation(QPainter &painter);
 
     int selectedBody = 0;
 

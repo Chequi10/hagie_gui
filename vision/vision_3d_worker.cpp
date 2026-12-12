@@ -468,6 +468,14 @@ void Vision3DWorker::stop()
         synchronizedFrames.fill(nullptr);
     }
 
+    {
+        std::lock_guard<std::mutex> lock(
+            performanceMutex);
+
+        performanceStats = {};
+        performanceAccumulators = {};
+    }
+
 }
 
 
@@ -510,8 +518,14 @@ bool Vision3DWorker::processCamera(
     /*
      * Pedir una nube nueva.
      */
+    using PerfClock = std::chrono::steady_clock;
+
+    const auto totalStart = PerfClock::now();
+
     Vision3DProcessor::PointCloud cloud;
 
+
+    const auto acquisitionStart = PerfClock::now();
 
     if (!source->getPointCloud(cloud))
     {
@@ -543,6 +557,8 @@ bool Vision3DWorker::processCamera(
      * Leer la orientación de la IMU correspondiente
      * a la nube recién adquirida.
      */
+    const auto acquisitionEnd = PerfClock::now();
+
     PointCloudSource::CameraOrientation cameraOrientation;
 
     Vision3DProcessor::Orientation orientation;
@@ -623,14 +639,85 @@ bool Vision3DWorker::processCamera(
      * Procesar la nube usando la configuración
      * correspondiente a esta cámara.
      */
+    std::uint64_t captureTimestampMs = 0;
+
+    source->getCaptureTimestampMs(
+        captureTimestampMs);
+
+    // Detectar discontinuidades de reproduccion SVO2.
+    std::size_t frame = 0;
+
+    if (source->getFrameIndex(frame))
+    {
+
+        if (lastSvoFrameValid[camera])
+        {
+            const std::size_t previous =
+                lastSvoFrame[camera];
+
+            const bool sameFrame =
+                frame == previous;
+
+            const bool nextFrame =
+                frame > previous &&
+                frame - previous == 1;
+
+            if (!sameFrame && !nextFrame)
+            {
+                processor->resetTemporalFilter();
+            }
+        }
+
+        lastSvoFrame[camera] = frame;
+        lastSvoFrameValid[camera] = true;
+    }
+    else
+    {
+        lastSvoFrameValid[camera] = false;
+    }
+
+    const auto processingStart = PerfClock::now();
+
     result =
         processor->processPointCloud(
             camera,
-            cloud
+            cloud,
+            captureTimestampMs
         );
 
+    const auto processingEnd = PerfClock::now();
+
+    // Asociar cada altura con su captura original.
+    PointCloudSource::PlaybackMetadata playbackMetadata;
+
+    const bool playbackValid =
+        source->getPlaybackMetadata(playbackMetadata);
+
+    for (auto& body : result.bodies)
+    {
+        if (body.camera_index != static_cast<int>(camera))
+            continue;
+
+        body.capture_timestamp_ms =
+            captureTimestampMs;
+
+        body.playback_frame_valid =
+            playbackValid;
+
+        if (playbackValid)
+        {
+            body.playback_frame_index =
+                playbackMetadata.frame_index;
+
+            body.playback_fps =
+                playbackMetadata.fps;
+
+            body.playback_generation =
+                playbackMetadata.generation;
+        }
+    }
+
     // Identificador de captura RGB y XYZ.
-    std::uint64_t captureTimestampMs = 0;
 
     if (source->getCaptureTimestampMs(
             captureTimestampMs))
@@ -715,6 +802,80 @@ bool Vision3DWorker::processCamera(
         synchronizedFrames[camera].reset();
     }
 
+    const auto totalEnd = PerfClock::now();
+
+    const auto elapsedMs = [](auto start, auto end)
+    {
+        return std::chrono::duration<double, std::milli>(
+            end - start).count();
+    };
+
+    auto& acc = performanceAccumulators[camera];
+
+    if (acc.windowStart == PerfClock::time_point {})
+        acc.windowStart = totalStart;
+
+    if (captureTimestampMs != 0 &&
+        captureTimestampMs != acc.lastCapture)
+    {
+        ++acc.captures;
+        acc.lastCapture = captureTimestampMs;
+    }
+
+    ++acc.processed;
+
+    acc.acquisitionSum += elapsedMs(
+        acquisitionStart, acquisitionEnd);
+
+    acc.processingSum += elapsedMs(
+        processingStart, processingEnd);
+
+    acc.visualizationSum += elapsedMs(
+        processingEnd, totalEnd);
+
+    acc.totalSum += elapsedMs(
+        totalStart, totalEnd);
+
+    const double seconds =
+        std::chrono::duration<double>(
+            totalEnd - acc.windowStart).count();
+
+    if (seconds >= 1.0)
+    {
+        PerformanceStats stats;
+
+        stats.valid = true;
+        stats.acquisitionFps = acc.captures / seconds;
+        stats.processingFps = acc.processed / seconds;
+
+        const double n = static_cast<double>(acc.processed);
+
+        stats.acquisitionMs = acc.acquisitionSum / n;
+        stats.processingMs = acc.processingSum / n;
+        stats.visualizationMs = acc.visualizationSum / n;
+        stats.totalMs = acc.totalSum / n;
+
+        stats.pointCount = cloud.size();
+
+        stats.updatedMs = static_cast<std::uint64_t>(
+            std::chrono::duration_cast<
+                std::chrono::milliseconds>(
+                totalEnd.time_since_epoch()).count());
+
+        {
+            std::lock_guard<std::mutex> lock(
+                performanceMutex);
+
+            performanceStats[camera] = stats;
+        }
+
+        const auto lastCapture = acc.lastCapture;
+
+        acc = PerformanceAccumulator {};
+        acc.lastCapture = lastCapture;
+        acc.windowStart = totalEnd;
+    }
+
     return true;
 }
 
@@ -725,6 +886,14 @@ bool Vision3DWorker::processCamera(
 
 void Vision3DWorker::workerLoop()
 {
+    lastSvoFrame.fill(0);
+    lastSvoFrameValid.fill(false);
+
+    if (processor != nullptr)
+    {
+        processor->resetTemporalFilter();
+    }
+
     while (running.load())
     {   
         /*
@@ -848,6 +1017,11 @@ void Vision3DWorker::workerLoop()
          * FUSIÓN MULTICÁMARA
          * ====================================================
          */
+        if (!running.load())
+        {
+            break;
+        }
+
         if (anyResult &&
             processor != nullptr &&
             heightSource != nullptr)
@@ -911,4 +1085,31 @@ Vision3DWorker::getSynchronizedFrame(
         synchronizedFrameMutex);
 
     return synchronizedFrames[camera];
+}
+
+
+Vision3DWorker::PerformanceStats
+Vision3DWorker::getPerformanceStats(
+    std::size_t camera) const
+{
+    if (camera >= CAMERA_COUNT || !running.load())
+        return {};
+
+    std::lock_guard<std::mutex> lock(
+        performanceMutex);
+
+    const auto stats = performanceStats[camera];
+
+    const auto nowMs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<
+            std::chrono::milliseconds>(
+            std::chrono::steady_clock::now()
+                .time_since_epoch()).count());
+
+    if (!stats.valid ||
+        nowMs < stats.updatedMs ||
+        nowMs - stats.updatedMs > 2000)
+        return {};
+
+    return stats;
 }

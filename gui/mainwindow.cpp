@@ -1,3 +1,12 @@
+#include <QCheckBox>
+#include <QProcess>
+#include <QMessageBox>
+#include <QFileInfo>
+#include <QDir>
+#include <QFileDialog>
+#include <QTimer>
+#include <memory>
+
 #include <QLineF>
 #include <chrono>
 #include "mainwindow.h"
@@ -2305,10 +2314,64 @@ QWidget *MainWindow::createDashboardPage()
 
     heightTrendWidget =
         new HeightTrendWidget();
-    heightTrendWidget->setMinimumHeight(120);
+    heightTrendWidget->setMinimumHeight(450);
+
+    QHBoxLayout *anticipationCurvesLayout =
+        new QHBoxLayout();
+
+    anticipationCurvesLayout->addStretch();
+
+    const char *curveNames[] = {
+        "P95 bruto",
+        "Vision filtrada",
+        "Cultivo en corte",
+        "Objetivo V5",
+        "Encoder virtual"
+    };
+
+    const char *curveColors[] = {
+        "#dc00dc",
+        "#dc2828",
+        "#009b46",
+        "#00aac8",
+        "#1e5adc"
+    };
+
+    for (int curve = 0; curve < 5; ++curve)
+    {
+        QCheckBox *check =
+            new QCheckBox(curveNames[curve]);
+
+        check->setChecked(true);
+
+        check->setStyleSheet(
+            QString("QCheckBox { color: %1; }")
+                .arg(curveColors[curve]));
+
+        connect(
+            check,
+            &QCheckBox::toggled,
+            this,
+            [this, curve](bool visible)
+            {
+                if (heightTrendWidget)
+                {
+                    heightTrendWidget
+                        ->setAnticipationCurveVisible(
+                            curve, visible);
+                }
+            });
+
+        anticipationCurvesLayout->addWidget(check);
+    }
+
+    anticipationCurvesLayout->addStretch();
+
+    mainLayout->addLayout(
+        anticipationCurvesLayout);
 
     heightTrendWidget->setAutoScale(
-        false
+        trendScaleCombo->currentText() == "AUTO"
     );
 
     heightTrendWidget->setFixedRange(
@@ -2412,7 +2475,7 @@ QWidget *MainWindow::createDashboardPage()
     );
 
     heightTrendWidget->setVisibleWindowSeconds(
-        5.0
+        trendTimeCombo->currentData().toDouble()
     );
 
     mainLayout->addWidget(
@@ -2609,6 +2672,25 @@ QWidget *MainWindow::createCamerasPage()
 
     layout->addWidget(cameraDiagnosticLabel);
 
+    cameraPerformanceLabel = new QLabel(
+        "RENDIMIENTO - SIN DATOS");
+
+    cameraPerformanceLabel->setAlignment(
+        Qt::AlignCenter);
+
+    cameraPerformanceLabel->setWordWrap(true);
+
+    cameraPerformanceLabel->setStyleSheet(
+        "background-color: #e8eef5;"
+        "color: #222222;"
+        "border: 1px solid #a0afbf;"
+        "border-radius: 4px;"
+        "padding: 6px;"
+        "font-size: 13px;");
+
+    layout->addWidget(cameraPerformanceLabel);
+
+
     cameraRegionButton =
         new QPushButton("MOSTRAR PUNTOS");
 
@@ -2628,6 +2710,29 @@ QWidget *MainWindow::createCamerasPage()
 
     regionButtonsLayout->addWidget(
         cameraRegionButton, 1);
+
+    cameraRecoveryButton =
+        new QPushButton("RECUPERAR CÁMARAS");
+
+    cameraRecoveryButton->setMinimumHeight(36);
+
+    cameraRecoveryButton->setStyleSheet(
+        "background-color: #d97706;"
+        "color: white;"
+        "font-weight: bold;"
+        "border-radius: 4px;"
+        "padding: 6px;"
+    );
+
+    regionButtonsLayout->addWidget(
+        cameraRecoveryButton, 1);
+
+    connect(
+        cameraRecoveryButton,
+        &QPushButton::clicked,
+        this,
+        &MainWindow::recoverCameras
+    );
 
     layout->addLayout(regionButtonsLayout);
 
@@ -2815,6 +2920,311 @@ QWidget *MainWindow::createCamerasPage()
 
     svoTimer->start(100);
 
+    // Editor de grabaciones SVO2.
+    auto *editorPanel = new QWidget(page);
+    auto *editorLayout = new QHBoxLayout(editorPanel);
+
+    editorLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto *markStart = new QPushButton("MARCAR INICIO");
+    auto *markEnd = new QPushButton("MARCAR FIN");
+    auto *clearMarks = new QPushButton("BORRAR MARCAS");
+    auto *exportCut = new QPushButton("EXPORTAR SVO2");
+    auto *cutLabel = new QLabel("Inicio: --- | Fin: ---");
+
+    editorLayout->addWidget(markStart);
+    editorLayout->addWidget(markEnd);
+    editorLayout->addWidget(clearMarks);
+    editorLayout->addWidget(cutLabel, 1);
+    editorLayout->addWidget(exportCut);
+
+    layout->addWidget(editorPanel);
+    editorPanel->hide();
+
+    struct SvoEditState
+    {
+        qint64 first = -1;
+        qint64 last = -1;
+        double fps = 30.0;
+        bool exporting = false;
+
+        ZedSvoPointCloudSource::PlaybackControlPtr control;
+    };
+
+    auto edit = std::make_shared<SvoEditState>();
+
+    auto refreshEditor = [edit, cutLabel, exportCut,
+                          markStart, markEnd, clearMarks]()
+    {
+        QString text = QString("Inicio: %1 | Fin: %2")
+            .arg(edit->first >= 0
+                ? QString::number(edit->first + 1)
+                : QString("---"))
+            .arg(edit->last >= 0
+                ? QString::number(edit->last + 1)
+                : QString("---"));
+
+        const bool valid =
+            edit->first >= 0 &&
+            edit->last > edit->first;
+
+        if (valid)
+        {
+            text += QString(" | %1 s")
+                .arg(
+                    double(edit->last - edit->first)
+                    / edit->fps, 0, 'f', 2);
+        }
+
+        if (edit->exporting)
+            text += " | EXPORTANDO...";
+
+        cutLabel->setText(text);
+
+        markStart->setEnabled(!edit->exporting);
+        markEnd->setEnabled(!edit->exporting);
+        clearMarks->setEnabled(!edit->exporting);
+
+        exportCut->setEnabled(
+            valid && !edit->exporting);
+    };
+
+    auto markFrame = [this, edit, refreshEditor](bool start)
+    {
+        auto control = svoPlaybackControl;
+
+        if (!control || edit->exporting)
+            return;
+
+        {
+            std::lock_guard<std::mutex> lock(control->mutex);
+
+            if (!control->ready ||
+                !control->paused ||
+                control->requestedFrame.has_value())
+                return;
+
+            if (edit->control != control)
+            {
+                edit->control = control;
+                edit->first = -1;
+                edit->last = -1;
+            }
+
+            edit->fps =
+                control->fps > 0 ? control->fps : 30.0;
+
+            const auto frame =
+                static_cast<qint64>(control->currentFrame);
+
+            if (start)
+                edit->first = frame;
+            else
+                edit->last = frame;
+        }
+
+        refreshEditor();
+    };
+
+    connect(markStart, &QPushButton::clicked,
+            this, [markFrame]()
+    {
+        markFrame(true);
+    });
+
+    connect(markEnd, &QPushButton::clicked,
+            this, [markFrame]()
+    {
+        markFrame(false);
+    });
+
+    connect(clearMarks, &QPushButton::clicked,
+            this, [edit, refreshEditor]()
+    {
+        edit->first = -1;
+        edit->last = -1;
+        refreshEditor();
+    });
+
+    connect(exportCut, &QPushButton::clicked,
+            this, [this, edit, refreshEditor]()
+    {
+        if (edit->exporting ||
+            edit->first < 0 ||
+            edit->last <= edit->first ||
+            edit->control != svoPlaybackControl)
+            return;
+
+        const QString program =
+            "/usr/local/zed/tools/ZED_SVO_Editor";
+
+        if (!QFileInfo(program).isExecutable())
+        {
+            QMessageBox::warning(
+                this, "Editor SVO2",
+                "No se encontro ZED_SVO_Editor.");
+            return;
+        }
+
+        const QString input =
+            QFileInfo(svoEditorInputFile).absoluteFilePath();
+
+        if (!QFileInfo(input).isFile())
+            return;
+
+        const QFileInfo original(input);
+
+        QString output = QFileDialog::getSaveFileName(
+            this,
+            "Exportar recorte SVO2",
+            original.absolutePath() + "/" +
+                original.completeBaseName() +
+                "_recorte.svo2",
+            "Grabaciones ZED (*.svo2)",
+            nullptr,
+            QFileDialog::DontConfirmOverwrite);
+
+        if (output.isEmpty())
+            return;
+
+        if (!output.endsWith(".svo2", Qt::CaseInsensitive))
+            output += ".svo2";
+
+        if (QFileInfo::exists(output) ||
+            QFileInfo(output).isSymLink() ||
+            QFileInfo(output).absoluteFilePath() == input)
+        {
+            QMessageBox::warning(
+                this, "Editor SVO2",
+                "El archivo ya existe. Elija otro nombre.");
+            return;
+        }
+
+        auto *process = new QProcess(this);
+
+        process->setProcessChannelMode(
+            QProcess::MergedChannels);
+
+        edit->exporting = true;
+        refreshEditor();
+
+        connect(
+            process, &QProcess::errorOccurred,
+            this,
+            [this, process, edit, refreshEditor]
+            (QProcess::ProcessError error)
+        {
+            if (error != QProcess::FailedToStart)
+                return;
+
+            edit->exporting = false;
+            refreshEditor();
+
+            QMessageBox::warning(
+                this, "Editor SVO2",
+                process->errorString());
+
+            process->deleteLater();
+        });
+
+        connect(
+            process,
+            QOverload<int, QProcess::ExitStatus>::of(
+                &QProcess::finished),
+            this,
+            [this, process, edit, refreshEditor, output]
+            (int code, QProcess::ExitStatus status)
+        {
+            const QString details =
+                QString::fromLocal8Bit(
+                    process->readAll());
+
+            edit->exporting = false;
+            refreshEditor();
+
+            if (status == QProcess::NormalExit &&
+                code == 0 &&
+                QFileInfo(output).isFile() &&
+                QFileInfo(output).size() > 0)
+            {
+                addLogMessage(
+                    "SVO2: recorte exportado: " + output);
+
+                QMessageBox::information(
+                    this, "Editor SVO2",
+                    "Recorte exportado correctamente:\n"
+                    + output);
+            }
+            else
+            {
+                QMessageBox::warning(
+                    this, "Error de exportacion",
+                    details.isEmpty()
+                        ? QString("No se pudo exportar.")
+                        : details);
+            }
+
+            process->deleteLater();
+        });
+
+        process->start(
+            program,
+            QStringList()
+                << "-cut"
+                << input
+                << "-s"
+                << QString::number(edit->first)
+                << "-e"
+                << QString::number(edit->last)
+                << output);
+    });
+
+    auto *editorTimer = new QTimer(editorPanel);
+
+    connect(editorTimer, &QTimer::timeout,
+            this, [this, edit, editorPanel,
+                   refreshEditor, markStart, markEnd]()
+    {
+        const bool svoMode =
+            configVisionSourceCombo != nullptr &&
+            configVisionSourceCombo->currentIndex() == 3;
+
+        editorPanel->setVisible(svoMode);
+
+        auto control = svoPlaybackControl;
+
+        if (edit->control != control)
+        {
+            edit->control = control;
+            edit->first = -1;
+            edit->last = -1;
+        }
+
+        bool ready = false;
+        bool paused = false;
+
+        if (control)
+        {
+            std::lock_guard<std::mutex> lock(control->mutex);
+
+            ready = control->ready;
+            paused = control->paused &&
+                     !control->requestedFrame.has_value();
+        }
+
+        editorPanel->setEnabled(ready);
+        refreshEditor();
+
+        markStart->setEnabled(
+            ready && paused && !edit->exporting);
+
+        markEnd->setEnabled(
+            ready && paused && !edit->exporting);
+    });
+
+    editorTimer->start(100);
+
+
     QHBoxLayout *cameraSelector =
         new QHBoxLayout();
 
@@ -2889,8 +3299,173 @@ QWidget *MainWindow::createCamerasPage()
     return page;
 }
 
+
+void MainWindow::recoverCameras()
+{
+    if (cameraRecoveryInProgress ||
+        vision3DWorker == nullptr ||
+        visionHeightSource == nullptr ||
+        configVisionSourceCombo == nullptr ||
+        configVisionSourceCombo->currentIndex() != 2)
+    {
+        return;
+    }
+
+    cameraRecoveryInProgress = true;
+
+    cameraRecoveryButton->setEnabled(false);
+    cameraRecoveryButton->setText("RECUPERANDO...");
+
+    // Cancelar los modos automaticos.
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT;
+         ++body)
+    {
+        testAutoEnabled[body] = false;
+        testVisionAutoEnabled[body] = false;
+
+        if (state != nullptr)
+            state->setBodyAutoMode(body, false);
+    }
+
+    if (stm32Worker != nullptr)
+        stm32Worker->stopAllValves();
+
+    visionHeightSource->submitResult(
+        VisionHeightSource::VisionResult{});
+
+    mainCameraLabel->clear();
+    mainCameraLabel->setText("RECUPERANDO CAMARAS...");
+
+    cameraDiagnosticLabel->setText(
+        "DIAGNOSTICO 3D - RECUPERACION");
+
+    for (std::size_t body = 0; body < 6; ++body)
+    {
+        cameraBodyHeightLabels[body]->setText(
+            QString("CUERPO %1\n--- mm").arg(body + 1));
+    }
+
+    addLogMessage("Inicio de recuperacion manual de camaras");
+
+    const bool restartYolo =
+        yoloInferenceWorker.isRunning();
+
+    QTimer::singleShot(100, this, [this, restartYolo]()
+    {
+        yoloInferenceWorker.stop();
+        rgbCameraWorker.stop();
+        vision3DWorker->stop();
+
+        visionHeightSource->submitResult(
+            VisionHeightSource::VisionResult{});
+
+        auto *process = new QProcess(this);
+
+        process->setProcessChannelMode(
+            QProcess::MergedChannels);
+
+        auto fail = [this, process](const QString& reason)
+        {
+            addLogMessage(
+                "Error de recuperacion: " + reason);
+
+            cameraRecoveryInProgress = false;
+            cameraRecoveryButton->setText(
+                "RECUPERAR CAMARAS");
+
+            cameraRecoveryButton->setEnabled(true);
+
+            QMessageBox::warning(
+                this,
+                "Recuperacion de camaras",
+                reason);
+
+            process->deleteLater();
+        };
+
+        connect(
+            process,
+            &QProcess::errorOccurred,
+            this,
+            [process, fail](QProcess::ProcessError error)
+            {
+                if (error == QProcess::FailedToStart)
+                    fail(process->errorString());
+            });
+
+        connect(
+            process,
+            &QProcess::finished,
+            this,
+            [this, process, restartYolo, fail](
+                int exitCode,
+                QProcess::ExitStatus exitStatus)
+            {
+                if (exitCode != 0 ||
+                    exitStatus != QProcess::NormalExit)
+                {
+                    fail(QString::fromLocal8Bit(
+                        process->readAll()));
+                    return;
+                }
+
+                process->deleteLater();
+
+                addLogMessage(
+                    "Servicios de camaras reiniciados");
+
+                QTimer::singleShot(
+                    5000, this, [this, restartYolo]()
+                    {
+                        const bool visionStarted =
+                            vision3DWorker->start();
+
+                        rgbCameraWorker.start();
+
+                        if (restartYolo && visionStarted)
+                            yoloInferenceWorker.start();
+
+                        cameraRecoveryInProgress = false;
+
+                        cameraRecoveryButton->setText(
+                            "RECUPERAR CAMARAS");
+
+                        cameraRecoveryButton->setEnabled(true);
+
+                        addLogMessage(
+                            visionStarted
+                            ? "Adquisicion reiniciada. Verificar imagen."
+                            : "Error al reiniciar adquisicion 3D");
+                    });
+            });
+
+        process->start(
+            "/usr/bin/pkexec",
+            QStringList{
+                "/bin/sh",
+                "-c",
+                "/usr/bin/systemctl restart nvargus-daemon.service"
+                " && "
+                "/usr/bin/systemctl restart zed_x_daemon.service"
+            });
+    });
+}
+
+
 void MainWindow::updateCameraPage()
 {
+    if (cameraRecoveryInProgress)
+        return;
+
+    if (cameraRecoveryButton != nullptr)
+    {
+        cameraRecoveryButton->setEnabled(
+            configVisionSourceCombo != nullptr &&
+            configVisionSourceCombo->currentIndex() == 2
+        );
+    }
+
     const int visionMode =
         configVisionSourceCombo != nullptr
             ? configVisionSourceCombo->currentIndex()
@@ -2907,6 +3482,93 @@ void MainWindow::updateCameraPage()
 
     const bool regionAvailable =
         visionMode == 2 || visionMode == 3;
+
+    using DisplayClock = std::chrono::steady_clock;
+
+    const auto perfNow = DisplayClock::now();
+
+    if (performanceLastMode != visionMode ||
+        performanceLastCamera != selectedRgbCamera)
+    {
+        cameraDisplayPerformance = {};
+        performanceLastMode = visionMode;
+        performanceLastCamera = selectedRgbCamera;
+    }
+
+    if (cameraPerformanceLabel != nullptr)
+    {
+        const bool showPerformance =
+            regionAvailable &&
+            selectedRgbCamera < Vision3DWorker::CAMERA_COUNT;
+
+        cameraPerformanceLabel->setVisible(
+            showPerformance);
+
+        if (showPerformance &&
+            vision3DWorker != nullptr)
+        {
+            auto& display =
+                cameraDisplayPerformance[selectedRgbCamera];
+
+            if (display.start != DisplayClock::time_point {})
+            {
+                const double seconds =
+                    std::chrono::duration<double>(
+                        perfNow - display.start).count();
+
+                if (seconds >= 1.0)
+                {
+                    display.fps = display.frames / seconds;
+                    display.frames = 0;
+                    display.start = perfNow;
+                }
+            }
+
+            if (display.lastFrame != DisplayClock::time_point {} &&
+                perfNow - display.lastFrame >
+                    std::chrono::seconds(2))
+            {
+                display.fps = 0.0;
+            }
+
+            const auto stats =
+                vision3DWorker->getPerformanceStats(
+                    selectedRgbCamera);
+
+            QString info = QString(
+                "RENDIMIENTO - CAMARA %1")
+                .arg(selectedRgbCamera + 1);
+
+            if (stats.valid)
+            {
+                info += QString(
+                    "\nAdquisicion: %1 FPS"
+                    " | Procesamiento: %2 FPS"
+                    " | Pantalla: %3 FPS"
+                    "\nAdquisicion 3D: %4 ms"
+                    " | Calculo 3D: %5 ms"
+                    " | Preparacion RGB: %6 ms"
+                    "\nTotal: %7 ms"
+                    " | Nube: %8 puntos")
+                    .arg(stats.acquisitionFps, 0, 'f', 1)
+                    .arg(stats.processingFps, 0, 'f', 1)
+                    .arg(display.fps, 0, 'f', 1)
+                    .arg(stats.acquisitionMs, 0, 'f', 1)
+                    .arg(stats.processingMs, 0, 'f', 1)
+                    .arg(stats.visualizationMs, 0, 'f', 1)
+                    .arg(stats.totalMs, 0, 'f', 1)
+                    .arg(qulonglong(stats.pointCount));
+            }
+            else
+            {
+                info += "\nSIN DATOS ACTUALES";
+            }
+
+            if (cameraPerformanceLabel->text() != info)
+                cameraPerformanceLabel->setText(info);
+        }
+    }
+
 
     if (cameraRegionButton != nullptr)
         cameraRegionButton->setVisible(regionAvailable);
@@ -3725,7 +4387,7 @@ void MainWindow::updateCameraPage()
         {
             QPainter regionPainter(&displayImage);
 
-            QPen regionPen(QColor(0, 255, 0, 150));
+            QPen regionPen(QColor(255, 0, 255, 255));
             regionPen.setWidth(2);
 
             regionPainter.setPen(regionPen);
@@ -3843,6 +4505,31 @@ void MainWindow::updateCameraPage()
             Qt::SmoothTransformation
         )
     );
+
+    if (selectedRgbCamera < cameraDisplayPerformance.size() &&
+        frame.timestamp_ms != 0 &&
+        mainCameraLabel->isVisible())
+    {
+        auto& display =
+            cameraDisplayPerformance[selectedRgbCamera];
+
+        const auto now =
+            std::chrono::steady_clock::now();
+
+        if (display.start ==
+            std::chrono::steady_clock::time_point {})
+        {
+            display.start = now;
+        }
+
+        if (frame.timestamp_ms != display.lastTimestamp)
+        {
+            display.lastTimestamp = frame.timestamp_ms;
+            display.lastFrame = now;
+            ++display.frames;
+        }
+    }
+
 }
 /*
  * ============================================================
@@ -8592,7 +9279,295 @@ QWidget *MainWindow::createConfigurationPage()
 
     generalPageLayout->addWidget(
         cameraGeneralConfigFrame
-    );   
+    );
+
+    // ====================================================
+    // FILTRADO TEMPORAL DE ALTURA 3D
+    // ====================================================
+
+    QFrame *temporalFilterFrame = new QFrame();
+
+    temporalFilterFrame->setFrameShape(
+        QFrame::StyledPanel);
+
+    QVBoxLayout *temporalFilterLayout =
+        new QVBoxLayout(temporalFilterFrame);
+
+    QLabel *temporalFilterTitle =
+        new QLabel("FILTRADO TEMPORAL DE ALTURA 3D");
+
+    temporalFilterTitle->setStyleSheet(
+        "font-weight: bold;");
+
+    temporalFilterLayout->addWidget(
+        temporalFilterTitle);
+
+
+    configFilter_median_enabled = new QCheckBox("Habilitar mediana de 3 muestras");
+    configFilter_median_enabled->setChecked(false);
+    temporalFilterLayout->addWidget(configFilter_median_enabled);
+
+    configFilter_enabled = new QCheckBox("Habilitar filtro EMA");
+    configFilter_enabled->setChecked(true);
+    temporalFilterLayout->addWidget(configFilter_enabled);
+
+    QHBoxLayout *row_adaptive_enabled =
+        new QHBoxLayout();
+
+    row_adaptive_enabled->addWidget(
+        new QLabel("EMA adaptativo"));
+
+    configFilter_adaptive_enabled = new QComboBox();
+
+    configFilter_adaptive_enabled->addItem("EMA fijo");
+    configFilter_adaptive_enabled->addItem("EMA adaptativo");
+    configFilter_adaptive_enabled->setCurrentIndex(0);
+
+    row_adaptive_enabled->addWidget(configFilter_adaptive_enabled);
+    row_adaptive_enabled->addStretch();
+    temporalFilterLayout->addLayout(row_adaptive_enabled);
+
+    QHBoxLayout *row_alpha =
+        new QHBoxLayout();
+
+    row_alpha->addWidget(
+        new QLabel("Alpha fijo"));
+
+    configFilter_alpha = new QDoubleSpinBox();
+
+    configFilter_alpha->setRange(0.01, 1.00);
+    configFilter_alpha->setDecimals(2);
+    configFilter_alpha->setSingleStep(0.05);
+    configFilter_alpha->setValue(0.25);
+
+    row_alpha->addWidget(configFilter_alpha);
+    row_alpha->addStretch();
+    temporalFilterLayout->addLayout(row_alpha);
+
+    QHBoxLayout *row_threshold_small_mm =
+        new QHBoxLayout();
+
+    row_threshold_small_mm->addWidget(
+        new QLabel("Umbral pequeno (mm)"));
+
+    configFilter_threshold_small_mm = new QDoubleSpinBox();
+
+    configFilter_threshold_small_mm->setRange(0, 2000);
+    configFilter_threshold_small_mm->setDecimals(0);
+    configFilter_threshold_small_mm->setSingleStep(5);
+    configFilter_threshold_small_mm->setValue(20);
+
+    row_threshold_small_mm->addWidget(configFilter_threshold_small_mm);
+    row_threshold_small_mm->addStretch();
+    temporalFilterLayout->addLayout(row_threshold_small_mm);
+
+    QHBoxLayout *row_threshold_medium_mm =
+        new QHBoxLayout();
+
+    row_threshold_medium_mm->addWidget(
+        new QLabel("Umbral medio (mm)"));
+
+    configFilter_threshold_medium_mm = new QDoubleSpinBox();
+
+    configFilter_threshold_medium_mm->setRange(0, 2000);
+    configFilter_threshold_medium_mm->setDecimals(0);
+    configFilter_threshold_medium_mm->setSingleStep(5);
+    configFilter_threshold_medium_mm->setValue(50);
+
+    row_threshold_medium_mm->addWidget(configFilter_threshold_medium_mm);
+    row_threshold_medium_mm->addStretch();
+    temporalFilterLayout->addLayout(row_threshold_medium_mm);
+
+    QHBoxLayout *row_threshold_large_mm =
+        new QHBoxLayout();
+
+    row_threshold_large_mm->addWidget(
+        new QLabel("Umbral grande (mm)"));
+
+    configFilter_threshold_large_mm = new QDoubleSpinBox();
+
+    configFilter_threshold_large_mm->setRange(0, 2000);
+    configFilter_threshold_large_mm->setDecimals(0);
+    configFilter_threshold_large_mm->setSingleStep(5);
+    configFilter_threshold_large_mm->setValue(100);
+
+    row_threshold_large_mm->addWidget(configFilter_threshold_large_mm);
+    row_threshold_large_mm->addStretch();
+    temporalFilterLayout->addLayout(row_threshold_large_mm);
+
+    QHBoxLayout *row_alpha_small =
+        new QHBoxLayout();
+
+    row_alpha_small->addWidget(
+        new QLabel("Alpha pequeno"));
+
+    configFilter_alpha_small = new QDoubleSpinBox();
+
+    configFilter_alpha_small->setRange(0.01, 1.00);
+    configFilter_alpha_small->setDecimals(2);
+    configFilter_alpha_small->setSingleStep(0.05);
+    configFilter_alpha_small->setValue(0.15);
+
+    row_alpha_small->addWidget(configFilter_alpha_small);
+    row_alpha_small->addStretch();
+    temporalFilterLayout->addLayout(row_alpha_small);
+
+    QHBoxLayout *row_alpha_medium =
+        new QHBoxLayout();
+
+    row_alpha_medium->addWidget(
+        new QLabel("Alpha medio"));
+
+    configFilter_alpha_medium = new QDoubleSpinBox();
+
+    configFilter_alpha_medium->setRange(0.01, 1.00);
+    configFilter_alpha_medium->setDecimals(2);
+    configFilter_alpha_medium->setSingleStep(0.05);
+    configFilter_alpha_medium->setValue(0.25);
+
+    row_alpha_medium->addWidget(configFilter_alpha_medium);
+    row_alpha_medium->addStretch();
+    temporalFilterLayout->addLayout(row_alpha_medium);
+
+    QHBoxLayout *row_alpha_large =
+        new QHBoxLayout();
+
+    row_alpha_large->addWidget(
+        new QLabel("Alpha grande"));
+
+    configFilter_alpha_large = new QDoubleSpinBox();
+
+    configFilter_alpha_large->setRange(0.01, 1.00);
+    configFilter_alpha_large->setDecimals(2);
+    configFilter_alpha_large->setSingleStep(0.05);
+    configFilter_alpha_large->setValue(0.5);
+
+    row_alpha_large->addWidget(configFilter_alpha_large);
+    row_alpha_large->addStretch();
+    temporalFilterLayout->addLayout(row_alpha_large);
+
+    QHBoxLayout *row_alpha_maximum =
+        new QHBoxLayout();
+
+    row_alpha_maximum->addWidget(
+        new QLabel("Alpha maximo"));
+
+    configFilter_alpha_maximum = new QDoubleSpinBox();
+
+    configFilter_alpha_maximum->setRange(0.01, 1.00);
+    configFilter_alpha_maximum->setDecimals(2);
+    configFilter_alpha_maximum->setSingleStep(0.05);
+    configFilter_alpha_maximum->setValue(0.8);
+
+    row_alpha_maximum->addWidget(configFilter_alpha_maximum);
+    row_alpha_maximum->addStretch();
+    temporalFilterLayout->addLayout(row_alpha_maximum);
+
+    connect(
+        configFilter_median_enabled,
+        &QCheckBox::toggled,
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_enabled,
+        &QCheckBox::toggled,
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_adaptive_enabled,
+        QOverload<int>::of(&QComboBox::currentIndexChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_alpha,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_threshold_small_mm,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_threshold_medium_mm,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_threshold_large_mm,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_alpha_small,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_alpha_medium,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_alpha_large,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    connect(
+        configFilter_alpha_maximum,
+        QOverload<double>::of(&QDoubleSpinBox::valueChanged),
+        this,
+        [this]()
+        {
+            applyTemporalFilterConfiguration();
+        });
+
+    generalPageLayout->addWidget(
+        temporalFilterFrame);
+
+    applyTemporalFilterConfiguration();
+
+   
    
 
     /*
@@ -8758,6 +9733,7 @@ QWidget *MainWindow::createConfigurationPage()
                     return;
                 }
 
+                svoEditorInputFile = file;
                 svoPlaybackControl = playbackControl;
 
                 vision3DWorker->start();
@@ -11676,6 +12652,131 @@ QWidget *MainWindow::createConfigurationPage()
      * ========================================================
      */
 
+    QFrame *anticipationFrame = new QFrame();
+
+    anticipationFrame->setFrameShape(
+        QFrame::StyledPanel);
+
+    QVBoxLayout *anticipationLayout =
+        new QVBoxLayout(anticipationFrame);
+
+    QLabel *anticipationTitle = new QLabel(
+        "ANTICIPACIÓN DEL CONTROL DE ALTURA");
+
+    anticipationTitle->setStyleSheet(
+        "font-size: 16px; font-weight: bold;");
+
+    anticipationLayout->addWidget(anticipationTitle);
+
+    anticipationLayout->addWidget(new QLabel(
+        "Configuración experimental - simulación SVO2"));
+
+    QComboBox *anticipationBodyCombo = new QComboBox();
+
+    QStackedWidget *anticipationStack =
+        new QStackedWidget();
+
+    anticipationLayout->addWidget(anticipationBodyCombo);
+    anticipationLayout->addWidget(anticipationStack);
+
+    const char *parameterNames[] = {
+        "Distancia efectiva de detección",
+        "Velocidad de subida",
+        "Velocidad de bajada",
+        "Retardo hidráulico",
+        "Anticipación de bajada",
+        "Banda muerta de simulación"
+    };
+
+    const char *units[] = {
+        " mm", " mm/s", " mm/s",
+        " ms", " ms", " mm"
+    };
+
+    const double minimums[] = {
+        100, 1, 1, 0, 0, 0
+    };
+
+    const double maximums[] = {
+        10000, 2000, 2000, 2000, 2000, 100
+    };
+
+    for (std::size_t body = 0; body < 6; ++body)
+    {
+        anticipationBodyCombo->addItem(
+            QString("Cuerpo %1").arg(body + 1));
+
+        QWidget *page = new QWidget();
+
+        QGridLayout *layout = new QGridLayout(page);
+
+        const double defaults[] = {
+            1500.0,
+            body == 5 ? 380.0 : 80.0,
+            body == 5 ? 340.0 : 100.0,
+            150.0,
+            body == 5 ? 150.0 : 0.0,
+            10.0
+        };
+
+        for (int parameter = 0; parameter < 6; ++parameter)
+        {
+            auto *spin = new QDoubleSpinBox();
+
+            spin->setDecimals(1);
+
+            spin->setRange(
+                minimums[parameter],
+                maximums[parameter]);
+
+            spin->setSuffix(units[parameter]);
+            spin->setSingleStep(10.0);
+            spin->setKeyboardTracking(false);
+            spin->setValue(defaults[parameter]);
+
+            configAnticipationSpin[body][parameter] = spin;
+
+            layout->addWidget(
+                new QLabel(parameterNames[parameter]),
+                parameter, 0);
+
+            layout->addWidget(spin, parameter, 1);
+
+            connect(
+                spin,
+                &QDoubleSpinBox::valueChanged,
+                this,
+                [this, body](double)
+                {
+                    if (body == 5)
+                        anticipationPlaybackInitialized = false;
+                });
+        }
+
+        auto *delay = configAnticipationSpin[body][3];
+        auto *down = configAnticipationSpin[body][4];
+
+        down->setMaximum(delay->value());
+
+        connect(
+            delay,
+            &QDoubleSpinBox::valueChanged,
+            down,
+            &QDoubleSpinBox::setMaximum);
+
+        anticipationStack->addWidget(page);
+    }
+
+    connect(
+        anticipationBodyCombo,
+        &QComboBox::currentIndexChanged,
+        anticipationStack,
+        &QStackedWidget::setCurrentIndex);
+
+    anticipationBodyCombo->setCurrentIndex(5);
+
+    controlPageLayout->addWidget(anticipationFrame);
+
     QFrame *hydraulicFrame =
         new QFrame();
 
@@ -12722,8 +13823,406 @@ void MainWindow::createStatusBar()
     updateSystemStatus();
 }
 
+HeightAnticipationController::BodyConfiguration
+MainWindow::getAnticipationConfiguration(
+    std::size_t body) const
+{
+    auto config =
+        anticipationController.getBodyConfiguration(body);
+
+    if (body >= 6)
+        return config;
+
+    for (int i = 0; i < 6; ++i)
+    {
+        if (!configAnticipationSpin[body][i])
+            return config;
+    }
+
+    config.enabled = true;
+
+    config.detection_distance_mm =
+        configAnticipationSpin[body][0]->value();
+
+    config.up_speed_mm_s =
+        configAnticipationSpin[body][1]->value();
+
+    config.down_speed_mm_s =
+        configAnticipationSpin[body][2]->value();
+
+    config.hydraulic_delay_ms =
+        configAnticipationSpin[body][3]->value();
+
+    config.down_anticipation_ms =
+        configAnticipationSpin[body][4]->value();
+
+    config.deadband_mm =
+        configAnticipationSpin[body][5]->value();
+
+    return config;
+}
+
+void MainWindow::updateAnticipationPreview()
+{
+    constexpr std::size_t body = 5;
+
+    const auto resetPreview = [this]()
+    {
+        anticipationTravelTracker.reset();
+        anticipationController.reset();
+        anticipationPlaybackInitialized = false;
+        anticipationPlaybackSource.reset();
+
+        anticipationCommands.clear();
+        anticipationCropHistory.clear();
+
+        if (heightTrendWidget)
+            heightTrendWidget->clearAnticipation();
+
+        anticipationCropAtCutMm = 0.0;
+        anticipationTrackingErrorMm = 0.0;
+        anticipationCropAtCutValid = false;
+
+        anticipationEncoderMm = 0.0;
+        anticipationEncoderVelocity = 0.0;
+        anticipationTargetMm = 0.0;
+        anticipationAppliedTargetMm = 0.0;
+        anticipationSimulationTime = 0.0;
+
+        anticipationTargetValid = false;
+        anticipationInsufficient = false;
+    };
+
+    const bool svoMode =
+        configVisionSourceCombo != nullptr &&
+        configVisionSourceCombo->currentIndex() == 3;
+
+    if (heightTrendWidget)
+        heightTrendWidget->setAnticipationMode(svoMode);
+
+    if (!svoMode ||
+        !svoPlaybackControl ||
+        !visionHeightSource ||
+        !visionHeightSource->isRunning() ||
+        !configTasselSpeedSpin)
+    {
+        resetPreview();
+        return;
+    }
+
+    const auto result = visionHeightSource->getResult();
+    const auto& vision = result.bodies[body];
+
+    const double speedKmh =
+        configTasselSpeedSpin->value();
+
+    if (!vision.valid ||
+        !vision.playback_frame_valid ||
+        vision.capture_timestamp_ms == 0 ||
+        vision.playback_fps <= 0.0 ||
+        speedKmh < 0.1)
+    {
+        resetPreview();
+        return;
+    }
+
+    const auto nowMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<
+            std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()
+                    .time_since_epoch()).count());
+
+    if (vision.timestamp_ms == 0 ||
+        nowMs < vision.timestamp_ms ||
+        nowMs - vision.timestamp_ms > 1000)
+    {
+        resetPreview();
+        return;
+    }
+
+    const std::shared_ptr<void> playbackSource =
+        svoPlaybackControl;
+
+    const bool newSession =
+        !anticipationPlaybackInitialized ||
+        anticipationPlaybackSource.lock() != playbackSource ||
+        anticipationPlaybackGeneration !=
+            vision.playback_generation ||
+        anticipationLastCamera != vision.camera_index ||
+        anticipationLastSpeed != speedKmh ||
+        anticipationLastFps != vision.playback_fps ||
+        vision.playback_frame_index < anticipationLastFrame;
+
+    if (newSession)
+    {
+        resetPreview();
+
+        const auto config =
+            getAnticipationConfiguration(body);
+
+        anticipationController.setBodyConfiguration(
+            body, config);
+
+        // Inicializar el encoder virtual con la primera
+        // altura valida de la nueva secuencia.
+        anticipationEncoderMm = vision.height_mm;
+        anticipationTargetMm = vision.height_mm;
+        anticipationAppliedTargetMm = vision.height_mm;
+
+        anticipationPlaybackInitialized = true;
+        anticipationPlaybackSource = playbackSource;
+
+        anticipationPlaybackGeneration =
+            vision.playback_generation;
+
+        anticipationLastCamera = vision.camera_index;
+        anticipationLastSpeed = speedKmh;
+        anticipationLastFps = vision.playback_fps;
+
+        qInfo() << "[ANTICIPACION RESET]"
+                << "Generacion:"
+                << vision.playback_generation
+                << "Frame:"
+                << vision.playback_frame_index;
+    }
+
+    if (!newSession &&
+        vision.playback_frame_index == anticipationLastFrame)
+    {
+        return;
+    }
+
+    const auto travel =
+        anticipationTravelTracker.updatePlayback(
+            speedKmh,
+            vision.playback_frame_index,
+            vision.playback_fps);
+
+    if (!travel.valid)
+    {
+        resetPreview();
+        return;
+    }
+
+    const auto config =
+        anticipationController.getBodyConfiguration(body);
+
+    // Tiempo original transcurrido entre fotogramas.
+    const double elapsedSeconds =
+        newSession
+            ? 0.0
+            : static_cast<double>(
+                vision.playback_frame_index -
+                anticipationLastFrame) /
+                vision.playback_fps;
+
+    // No simular intervalos excesivos sin observaciones.
+    if (elapsedSeconds > 0.5)
+    {
+        resetPreview();
+        return;
+    }
+
+    // Avanzar el modelo hidraulico hasta el instante
+    // de la nueva medicion, sin utilizar datos futuros.
+    double remainingTime = elapsedSeconds;
+
+    while (remainingTime > 0.000001)
+    {
+        while (!anticipationCommands.empty() &&
+               anticipationCommands.front().time_s <=
+                   anticipationSimulationTime + 0.000001)
+        {
+            anticipationAppliedTargetMm =
+                anticipationCommands.front().target_mm;
+
+            anticipationCommands.pop_front();
+        }
+
+        double dt = std::min(0.020, remainingTime);
+
+        if (!anticipationCommands.empty())
+        {
+            const double untilCommand =
+                anticipationCommands.front().time_s -
+                anticipationSimulationTime;
+
+            if (untilCommand > 0.000001)
+                dt = std::min(dt, untilCommand);
+        }
+
+        const double previousEncoder =
+            anticipationEncoderMm;
+
+        const double error =
+            anticipationAppliedTargetMm -
+            anticipationEncoderMm;
+
+        if (std::abs(error) > config.deadband_mm)
+        {
+            const double maxMovement =
+                (error > 0.0
+                    ? config.up_speed_mm_s
+                    : config.down_speed_mm_s) * dt;
+
+            anticipationEncoderMm += std::clamp(
+                error,
+                -maxMovement,
+                maxMovement);
+        }
+
+        anticipationEncoderVelocity =
+            (anticipationEncoderMm - previousEncoder) / dt;
+
+        anticipationSimulationTime += dt;
+        remainingTime -= dt;
+    }
+
+    // Incorporar la nueva medicion al historial espacial.
+    anticipationController.addSample(
+        body,
+        travel.distance_mm,
+        vision.height_mm,
+        true);
+
+    // Posicion futura de la altura detectada.
+    anticipationCropHistory.push_back({
+        travel.distance_mm +
+            config.detection_distance_mm,
+        static_cast<double>(vision.height_mm)
+    });
+
+    // Buscar la ultima altura que llego al corte.
+    while (anticipationCropHistory.size() >= 2 &&
+           anticipationCropHistory[1].position_mm <=
+               travel.distance_mm)
+    {
+        anticipationCropHistory.pop_front();
+    }
+
+    anticipationCropAtCutValid =
+        !anticipationCropHistory.empty() &&
+        anticipationCropHistory.front().position_mm <=
+            travel.distance_mm;
+
+    if (anticipationCropAtCutValid)
+    {
+        anticipationCropAtCutMm =
+            anticipationCropHistory.front().height_mm;
+
+        anticipationTrackingErrorMm =
+            anticipationEncoderMm -
+            anticipationCropAtCutMm;
+    }
+    else
+    {
+        anticipationCropAtCutMm = 0.0;
+        anticipationTrackingErrorMm = 0.0;
+    }
+
+    // Calcular el objetivo anticipado V5.
+    const auto anticipated =
+        anticipationController.calculate(
+            body,
+            travel.distance_mm,
+            speedKmh,
+            anticipationEncoderMm,
+            anticipationEncoderVelocity);
+
+    anticipationTargetValid = anticipated.valid;
+
+    anticipationInsufficient =
+        anticipated.insufficient_anticipation;
+
+    if (anticipated.valid)
+    {
+        const double newTarget =
+            anticipated.target_mm;
+
+        if (newTarget != anticipationTargetMm)
+        {
+            anticipationTargetMm = newTarget;
+
+            anticipationCommands.push_back({
+                anticipationSimulationTime +
+                    config.hydraulic_delay_ms / 1000.0,
+                newTarget
+            });
+        }
+    }
+    else
+    {
+        // Sin objetivo valido: detener el modelo virtual.
+        anticipationCommands.clear();
+
+        anticipationTargetMm =
+            anticipationEncoderMm;
+
+        anticipationAppliedTargetMm =
+            anticipationEncoderMm;
+
+        anticipationEncoderVelocity = 0.0;
+    }
+
+    if (heightTrendWidget)
+    {
+        HeightTrendWidget::AnticipationSample sample;
+
+        sample.time_ms = static_cast<qint64>(
+            std::llround(
+                anticipationSimulationTime * 1000.0));
+
+        sample.p95_mm = vision.p95_mm;
+        sample.p95_valid =
+            vision.diagnostics_available &&
+            vision.p95_valid;
+
+        sample.vision_mm = vision.height_mm;
+
+        sample.crop_mm = anticipationCropAtCutMm;
+        sample.crop_valid = anticipationCropAtCutValid;
+
+        sample.target_mm = anticipationTargetMm;
+        sample.target_valid = anticipationTargetValid;
+
+        sample.encoder_mm = anticipationEncoderMm;
+        sample.error_mm = anticipationTrackingErrorMm;
+
+        heightTrendWidget->addAnticipationSample(sample);
+    }
+
+    qInfo() << "[ANTICIPACION SIM]"
+            << "Frame:" << vision.playback_frame_index
+            << "Tiempo:" << anticipationSimulationTime
+            << "Distancia:" << travel.distance_mm
+            << "Vision:" << vision.height_mm
+            << "Objetivo:" << anticipationTargetMm
+            << "Aplicado:" << anticipationAppliedTargetMm
+            << "Encoder:" << anticipationEncoderMm
+            << "VelVertical:" << anticipationEncoderVelocity
+            << "Valido:" << anticipationTargetValid
+            << "Insuficiente:" << anticipationInsufficient
+            << "CultivoCorte:" << anticipationCropAtCutMm
+            << "CorteValido:" << anticipationCropAtCutValid
+            << "Error:" << anticipationTrackingErrorMm;
+
+    anticipationLastFrame =
+        vision.playback_frame_index;
+
+    qInfo() << "[ANTICIPACION DISTANCIA]"
+            << "Cuerpo:" << body + 1
+            << "Frame:" << vision.playback_frame_index
+            << "Generacion:" << vision.playback_generation
+            << "Velocidad:" << travel.speed_kmh
+            << "Distancia:" << travel.distance_mm
+            << "mm"
+            << "Altura:" << vision.height_mm
+            << "mm";
+}
+
 void MainWindow::updateDashboard()
 {
+    updateAnticipationPreview();
     updateSpeedUi();
     if (state == nullptr)
     {
@@ -12732,6 +14231,22 @@ void MainWindow::updateDashboard()
 
     const HagieState::SystemState systemState =
     state->getSystemState();
+
+    const auto trendVisionResult =
+        visionHeightSource != nullptr
+            ? visionHeightSource->getResult()
+            : VisionHeightSource::VisionResult{};
+
+    const auto trendNowMs = static_cast<std::uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now()
+                .time_since_epoch()).count());
+
+    const bool trend3DMode =
+        configVisionSourceCombo != nullptr &&
+        (configVisionSourceCombo->currentIndex() == 2 ||
+         configVisionSourceCombo->currentIndex() == 3);
+
     /*
     * ============================================================
     * HISTORIAL DE ALTURA 3D
@@ -13103,13 +14618,53 @@ void MainWindow::updateDashboard()
                 }
             }
 
+            // Mediciones de vision para la grafica.
+            const auto& d = trendVisionResult.bodies[body];
+
+            const bool fresh =
+                d.timestamp_ms != 0 &&
+                trendNowMs >= d.timestamp_ms &&
+                trendNowMs - d.timestamp_ms <= 1000;
+
+            const bool p95Valid =
+                trend3DMode &&
+                d.diagnostics_available &&
+                d.p95_valid &&
+                fresh;
+
+            // Objetivo 3D independiente del control hidraulico.
+            HeightTargetController::TargetResult visionTarget {};
+
+            if (heightTargetController != nullptr)
+            {
+                visionTarget =
+                    heightTargetController->calculateTarget(
+                        body,
+                        trend3DMode
+                            ? d.height_mm
+                            : bodyState.vision_height_mm,
+                        trend3DMode
+                            ? (d.valid && fresh)
+                            : bodyState.vision_valid
+                    );
+            }
+
+            const bool encoderValid =
+                systemState.stm32_connected &&
+                bodyState.encoder_referenced &&
+                bodyCalibration[body].calibrated;
+
             heightTrendWidget->addSample(
                 static_cast<int>(body),
-                static_cast<double>(bodyState.target_mm),
+                static_cast<double>(visionTarget.target_mm),
                 static_cast<double>(bodyState.height_mm),
                 currentUp,
                 currentDown,
-                currentValid
+                currentValid,
+                visionTarget.valid,
+                encoderValid,
+                static_cast<double>(d.p95_mm),
+                p95Valid
             );
         }
 
@@ -15506,6 +17061,35 @@ void MainWindow::saveConfiguration()
     settings.endGroup();
 
 
+
+    settings.beginGroup("HeightAnticipation");
+
+    const char *anticipationKeys[] = {
+        "detection_distance_mm",
+        "up_speed_mm_s",
+        "down_speed_mm_s",
+        "hydraulic_delay_ms",
+        "down_anticipation_ms",
+        "deadband_mm"
+    };
+
+    for (std::size_t body = 0; body < 6; ++body)
+    {
+        settings.beginGroup(
+            QString("Body%1").arg(body + 1));
+
+        for (int i = 0; i < 6; ++i)
+        {
+            settings.setValue(
+                anticipationKeys[i],
+                configAnticipationSpin[body][i]->value());
+        }
+
+        settings.endGroup();
+    }
+
+    settings.endGroup();
+
     settings.beginGroup("HeightControl");
 
     settings.setValue(
@@ -15584,6 +17168,51 @@ void MainWindow::saveConfiguration()
         configVisionDataTimeoutSpin
             ->value()
     );
+
+    settings.setValue(
+        "temporal_filter_median_enabled",
+        configFilter_median_enabled->isChecked());
+
+    settings.setValue(
+        "temporal_filter_enabled",
+        configFilter_enabled->isChecked());
+
+    settings.setValue(
+        "temporal_filter_adaptive_enabled",
+        (configFilter_adaptive_enabled->currentIndex() == 1));
+
+    settings.setValue(
+        "temporal_filter_alpha",
+        configFilter_alpha->value());
+
+    settings.setValue(
+        "temporal_filter_threshold_small_mm",
+        configFilter_threshold_small_mm->value());
+
+    settings.setValue(
+        "temporal_filter_threshold_medium_mm",
+        configFilter_threshold_medium_mm->value());
+
+    settings.setValue(
+        "temporal_filter_threshold_large_mm",
+        configFilter_threshold_large_mm->value());
+
+    settings.setValue(
+        "temporal_filter_alpha_small",
+        configFilter_alpha_small->value());
+
+    settings.setValue(
+        "temporal_filter_alpha_medium",
+        configFilter_alpha_medium->value());
+
+    settings.setValue(
+        "temporal_filter_alpha_large",
+        configFilter_alpha_large->value());
+
+    settings.setValue(
+        "temporal_filter_alpha_maximum",
+        configFilter_alpha_maximum->value());
+
 
     settings.endGroup();
 
@@ -16262,6 +17891,47 @@ void MainWindow::loadConfiguration()
     settings.endGroup();
 
 
+
+    settings.beginGroup("HeightAnticipation");
+
+    const char *anticipationKeys[] = {
+        "detection_distance_mm",
+        "up_speed_mm_s",
+        "down_speed_mm_s",
+        "hydraulic_delay_ms",
+        "down_anticipation_ms",
+        "deadband_mm"
+    };
+
+    for (std::size_t body = 0; body < 6; ++body)
+    {
+        settings.beginGroup(
+            QString("Body%1").arg(body + 1));
+
+        const double defaults[] = {
+            1500.0,
+            body == 5 ? 380.0 : 80.0,
+            body == 5 ? 340.0 : 100.0,
+            150.0,
+            body == 5 ? 150.0 : 0.0,
+            10.0
+        };
+
+        for (int i = 0; i < 6; ++i)
+        {
+            configAnticipationSpin[body][i]->setValue(
+                settings.value(
+                    anticipationKeys[i],
+                    defaults[i]).toDouble());
+        }
+
+        settings.endGroup();
+    }
+
+    settings.endGroup();
+
+    anticipationPlaybackInitialized = false;
+
     settings.beginGroup("HeightControl");
 
     configHeightKpSpin->setValue(
@@ -16344,6 +18014,70 @@ void MainWindow::loadConfiguration()
             "vision_data_timeout_ms",
             500
         ).toInt();
+
+    loadingTemporalFilterConfig = true;
+
+
+    configFilter_median_enabled->setChecked(
+        settings.value(
+            "temporal_filter_median_enabled",
+            false).toBool());
+
+    configFilter_enabled->setChecked(
+        settings.value(
+            "temporal_filter_enabled",
+            true).toBool());
+
+    configFilter_adaptive_enabled->setCurrentIndex(
+        settings.value(
+            "temporal_filter_adaptive_enabled",
+            false).toBool() ? 1 : 0);
+
+    configFilter_alpha->setValue(
+        settings.value(
+            "temporal_filter_alpha",
+            0.25).toDouble());
+
+    configFilter_threshold_small_mm->setValue(
+        settings.value(
+            "temporal_filter_threshold_small_mm",
+            20).toDouble());
+
+    configFilter_threshold_medium_mm->setValue(
+        settings.value(
+            "temporal_filter_threshold_medium_mm",
+            50).toDouble());
+
+    configFilter_threshold_large_mm->setValue(
+        settings.value(
+            "temporal_filter_threshold_large_mm",
+            100).toDouble());
+
+    configFilter_alpha_small->setValue(
+        settings.value(
+            "temporal_filter_alpha_small",
+            0.15).toDouble());
+
+    configFilter_alpha_medium->setValue(
+        settings.value(
+            "temporal_filter_alpha_medium",
+            0.25).toDouble());
+
+    configFilter_alpha_large->setValue(
+        settings.value(
+            "temporal_filter_alpha_large",
+            0.5).toDouble());
+
+    configFilter_alpha_maximum->setValue(
+        settings.value(
+            "temporal_filter_alpha_maximum",
+            0.8).toDouble());
+
+    loadingTemporalFilterConfig = false;
+
+    applyTemporalFilterConfiguration();
+
+
 
     settings.endGroup();
 
@@ -17174,3 +18908,80 @@ void MainWindow::syncConfigurationToWorker()
     stm32Worker->beginConfigurationSync();
 
 }
+
+void MainWindow::applyTemporalFilterConfiguration()
+{
+    if (loadingTemporalFilterConfig)
+        return;
+
+    if (!configFilter_enabled)
+        return;
+
+    const bool emaEnabled =
+        configFilter_enabled->isChecked();
+
+    const bool adaptive =
+        configFilter_adaptive_enabled
+            ->currentIndex() == 1;
+
+    configFilter_adaptive_enabled
+        ->setEnabled(emaEnabled);
+
+    configFilter_alpha
+        ->setEnabled(emaEnabled && !adaptive);
+
+    configFilter_threshold_small_mm->setEnabled(emaEnabled && adaptive);
+    configFilter_threshold_medium_mm->setEnabled(emaEnabled && adaptive);
+    configFilter_threshold_large_mm->setEnabled(emaEnabled && adaptive);
+    configFilter_alpha_small->setEnabled(emaEnabled && adaptive);
+    configFilter_alpha_medium->setEnabled(emaEnabled && adaptive);
+    configFilter_alpha_large->setEnabled(emaEnabled && adaptive);
+    configFilter_alpha_maximum->setEnabled(emaEnabled && adaptive);
+
+
+    if (!vision3DProcessor)
+        return;
+
+    Vision3DProcessor::TemporalFilterConfig config {};
+
+    config.median_enabled = configFilter_median_enabled->isChecked();
+    config.enabled = configFilter_enabled->isChecked();
+    config.adaptive_enabled = (configFilter_adaptive_enabled->currentIndex() == 1);
+    config.alpha = configFilter_alpha->value();
+    config.threshold_small_mm = configFilter_threshold_small_mm->value();
+    config.threshold_medium_mm = configFilter_threshold_medium_mm->value();
+    config.threshold_large_mm = configFilter_threshold_large_mm->value();
+    config.alpha_small = configFilter_alpha_small->value();
+    config.alpha_medium = configFilter_alpha_medium->value();
+    config.alpha_large = configFilter_alpha_large->value();
+    config.alpha_maximum = configFilter_alpha_maximum->value();
+
+
+    // Mantener los umbrales en orden ascendente.
+    if (config.threshold_medium_mm <
+        config.threshold_small_mm)
+    {
+        config.threshold_medium_mm =
+            config.threshold_small_mm;
+    }
+
+    if (config.threshold_large_mm <
+        config.threshold_medium_mm)
+    {
+        config.threshold_large_mm =
+            config.threshold_medium_mm;
+    }
+
+    loadingTemporalFilterConfig = true;
+
+    configFilter_threshold_medium_mm->setValue(
+        config.threshold_medium_mm);
+
+    configFilter_threshold_large_mm->setValue(
+        config.threshold_large_mm);
+
+    loadingTemporalFilterConfig = false;
+
+    vision3DProcessor->setTemporalFilterConfig(config);
+}
+

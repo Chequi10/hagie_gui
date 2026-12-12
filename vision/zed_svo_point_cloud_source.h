@@ -100,6 +100,32 @@ public:
     std::size_t frameCount() const { return count_; }
     std::size_t frameIndex() const { return index_; }
 
+    bool getFrameIndex(
+        std::size_t& index) const override
+    {
+        index = index_;
+        return running_ && frameCaptureTimestampMs_ != 0;
+    }
+
+    bool getPlaybackMetadata(
+        PlaybackMetadata& metadata) const override
+    {
+        metadata = PlaybackMetadata {};
+
+        if (!running_ ||
+            frameCaptureTimestampMs_ == 0 ||
+            fps_ <= 0.0)
+        {
+            return false;
+        }
+
+        metadata.frame_index = index_;
+        metadata.fps = fps_;
+        metadata.generation = playbackGeneration_;
+
+        return true;
+    }
+
     double recordingTime(std::size_t index) const
     { return double(index) / fps_; }
 
@@ -139,6 +165,8 @@ private:
     std::size_t cameraIndex_ = 0;
     bool automaticPlayback_ = false;
     bool frameDelivered_ = false;
+
+    std::uint64_t playbackGeneration_ = 0;
 
     PlaybackControlPtr playbackControl_ =
         std::make_shared<PlaybackControl>();

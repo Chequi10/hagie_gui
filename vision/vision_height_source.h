@@ -68,6 +68,15 @@ public:
 
         uint64_t timestamp_ms = 0;
 
+        // Identificacion de la captura original.
+        uint64_t capture_timestamp_ms = 0;
+
+        // Metadatos de reproduccion SVO2.
+        bool playback_frame_valid = false;
+        uint64_t playback_frame_index = 0;
+        double playback_fps = 0.0;
+        uint64_t playback_generation = 0;
+
         // Diagnostico del procesamiento 3D
         std::shared_ptr<const std::vector<RegionPixel>>
             region_pixels;

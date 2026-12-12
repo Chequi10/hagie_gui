@@ -62,6 +62,8 @@ add_executable(
     core/hagie_state.cpp
     core/hagie_state.h
     core/height_target_controller.cpp
+    core/travel_distance_tracker.cpp
+    core/height_anticipation_controller.cpp
 
     stm32/protocol.cpp
     stm32/protocol.h
@@ -475,3 +477,7 @@ target_sources(hagie_gui PRIVATE
     vision/zed_svo_point_cloud_source.cpp
     vision/zed_svo_point_cloud_source.h
 )
+
+# Qt Core requerido por la proyeccion de regiones 3D.
+target_link_libraries(vision_3d_worker_test PRIVATE Qt6::Core)
+target_link_libraries(yolo_rgb_pipeline_test PRIVATE Qt6::Core)

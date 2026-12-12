@@ -2,6 +2,7 @@
 
 
 #include <chrono>
+#include <iostream>
 
 
 VisionHeightSource::VisionHeightSource(
@@ -213,6 +214,26 @@ void VisionHeightSource::submitResult(
      * Este es el mismo camino que después
      * utilizarán las cámaras reales.
      */
+    // Diagnostico temporal de sincronizacion SVO2.
+    const auto& body6 = resultCopy.bodies[5];
+
+    if (body6.valid &&
+        body6.playback_frame_valid &&
+        resultCopy.sequence % 30 == 0)
+    {
+        std::cout
+            << "[ANTICIPACION SVO]"
+            << " Cuerpo: 6"
+            << " Camara: " << body6.camera_index + 1
+            << " Frame: " << body6.playback_frame_index
+            << " FPS: " << body6.playback_fps
+            << " Generacion: " << body6.playback_generation
+            << " Captura: " << body6.capture_timestamp_ms
+            << " Altura: " << body6.height_mm
+            << " mm"
+            << std::endl;
+    }
+
     publishResult(
         resultCopy
     );

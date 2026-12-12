@@ -31,6 +31,9 @@
 class QStackedWidget;
 class QTimer;
 class STM32Worker;
+#include "core/travel_distance_tracker.h"
+#include "core/height_anticipation_controller.h"
+
 class HeightTargetController;
 class QFrame;
 class QPushButton;
@@ -823,6 +826,30 @@ private:
     QSpinBox *configVisionDataTimeoutSpin =
         nullptr;
 
+    // Configuracion de anticipacion por cuerpo.
+    QDoubleSpinBox *configAnticipationSpin[6][6] = {};
+
+    HeightAnticipationController::BodyConfiguration
+        getAnticipationConfiguration(std::size_t body) const;
+
+    // Filtrado temporal de altura 3D.
+    bool loadingTemporalFilterConfig = false;
+
+    void applyTemporalFilterConfiguration();
+
+    QCheckBox *configFilter_median_enabled = nullptr;
+    QCheckBox *configFilter_enabled = nullptr;
+    QComboBox *configFilter_adaptive_enabled = nullptr;
+    QDoubleSpinBox *configFilter_alpha = nullptr;
+    QDoubleSpinBox *configFilter_threshold_small_mm = nullptr;
+    QDoubleSpinBox *configFilter_threshold_medium_mm = nullptr;
+    QDoubleSpinBox *configFilter_threshold_large_mm = nullptr;
+    QDoubleSpinBox *configFilter_alpha_small = nullptr;
+    QDoubleSpinBox *configFilter_alpha_medium = nullptr;
+    QDoubleSpinBox *configFilter_alpha_large = nullptr;
+    QDoubleSpinBox *configFilter_alpha_maximum = nullptr;
+
+
         /*
      * ========================================================
      * Verificación de panojas
@@ -955,12 +982,34 @@ private:
     ZedSvoPointCloudSource::PlaybackControlPtr
         svoPlaybackControl;
 
+    QString svoEditorInputFile;
+
+
     QWidget *cameraHeightPanel = nullptr;
 
     std::array<QPushButton*, 6>
         cameraBodyHeightLabels {};
 
     QLabel *cameraDiagnosticLabel = nullptr;
+
+    QLabel *cameraPerformanceLabel = nullptr;
+
+    struct DisplayPerformance
+    {
+        std::chrono::steady_clock::time_point start {};
+        std::chrono::steady_clock::time_point lastFrame {};
+        std::uint64_t lastTimestamp = 0;
+        std::size_t frames = 0;
+        double fps = 0.0;
+    };
+
+    std::array<DisplayPerformance,
+        RgbCameraWorker::CAMERA_COUNT>
+        cameraDisplayPerformance {};
+
+    int performanceLastMode = -1;
+    std::size_t performanceLastCamera = 999;
+
 
     std::size_t cameraDiagnosticBody = 4;
 
@@ -987,6 +1036,58 @@ private:
     // ACTUALIZACIÓN GUI
     // ========================================================
 
+    // Anticipacion experimental, sin control hidraulico real.
+    TravelDistanceTracker anticipationTravelTracker;
+
+    HeightAnticipationController anticipationController;
+
+    bool anticipationPlaybackInitialized = false;
+
+    uint64_t anticipationPlaybackGeneration = 0;
+    uint64_t anticipationLastFrame = 0;
+
+    int anticipationLastCamera = -1;
+
+    double anticipationLastSpeed = 0.0;
+    double anticipationLastFps = 0.0;
+
+    std::weak_ptr<void> anticipationPlaybackSource;
+
+    // Modelo hidraulico virtual para anticipacion SVO2.
+    struct AnticipationDelayedCommand
+    {
+        double time_s = 0.0;
+        double target_mm = 0.0;
+    };
+
+    std::deque<AnticipationDelayedCommand>
+        anticipationCommands;
+
+    double anticipationEncoderMm = 0.0;
+    double anticipationEncoderVelocity = 0.0;
+    double anticipationTargetMm = 0.0;
+    double anticipationAppliedTargetMm = 0.0;
+    double anticipationSimulationTime = 0.0;
+
+    struct AnticipationCropSample
+    {
+        double position_mm;
+        double height_mm;
+    };
+
+    std::deque<AnticipationCropSample>
+        anticipationCropHistory;
+
+    double anticipationCropAtCutMm = 0.0;
+    double anticipationTrackingErrorMm = 0.0;
+
+    bool anticipationCropAtCutValid = false;
+
+    bool anticipationTargetValid = false;
+    bool anticipationInsufficient = false;
+
+    void updateAnticipationPreview();
+
     void updateDashboard();
 
     void updateSystemStatus();
@@ -999,6 +1100,12 @@ private:
         const QString& message
     );
     void updateCameraPage();
+
+    bool cameraRecoveryInProgress = false;
+
+    QPushButton *cameraRecoveryButton = nullptr;
+
+    void recoverCameras();
 
     /*
     * Velocidad longitudinal de avance de la máquina.

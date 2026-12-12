@@ -64,6 +64,28 @@ public:
         return false;
     }
 
+    // Indice opcional de fotograma grabado.
+    virtual bool getFrameIndex(
+        std::size_t& index) const
+    {
+        index = 0;
+        return false;
+    }
+
+    struct PlaybackMetadata
+    {
+        std::size_t frame_index = 0;
+        double fps = 0.0;
+        std::uint64_t generation = 0;
+    };
+
+    virtual bool getPlaybackMetadata(
+        PlaybackMetadata& metadata) const
+    {
+        metadata = PlaybackMetadata {};
+        return false;
+    }
+
     virtual ~PointCloudSource() = default;
 
 

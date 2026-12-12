@@ -280,7 +280,8 @@ Vision3DProcessor::processPointCloud(
 VisionHeightSource::VisionResult
 Vision3DProcessor::processPointCloud(
     std::size_t camera,
-    const PointCloud& cloud) const
+    const PointCloud& cloud,
+    uint64_t captureTimestampMs) const
 {
     VisionHeightSource::VisionResult result;
 
@@ -344,7 +345,8 @@ Vision3DProcessor::processPointCloud(
         result.bodies[body] =
             applyTemporalFilter(
                 body,
-                instantResult
+                instantResult,
+                captureTimestampMs
             );
     }
 
@@ -800,30 +802,45 @@ bool Vision3DProcessor::getDetectionPosition3D(
 void Vision3DProcessor::setTemporalFilterConfig(
     const TemporalFilterConfig& config)
 {
-    temporalFilterConfig =
-        config;
+    std::lock_guard<std::mutex> lock(
+        temporalFilterMutex);
+
+    temporalFilterConfig = config;
+
+    filteredHeightMm.fill(0.0f);
+    temporalFilterInitialized.fill(false);
+    medianSampleCount.fill(0);
+    medianHistory = {};
+    lastFilterCapture.fill(0);
+    lastFilterInput.fill(0);
+    lastFilterOutput.fill(0);
+    lastFilterCamera.fill(-1);
 }
 
 
 Vision3DProcessor::TemporalFilterConfig
 Vision3DProcessor::getTemporalFilterConfig() const
 {
+    std::lock_guard<std::mutex> lock(
+        temporalFilterMutex);
+
     return temporalFilterConfig;
 }
 
 
 void Vision3DProcessor::resetTemporalFilter()
 {
-    for (std::size_t body = 0;
-         body < BODY_COUNT;
-         ++body)
-    {
-        filteredHeightMm[body] =
-            0.0f;
+    std::lock_guard<std::mutex> lock(
+        temporalFilterMutex);
 
-        temporalFilterInitialized[body] =
-            false;
-    }
+    filteredHeightMm.fill(0.0f);
+    temporalFilterInitialized.fill(false);
+    medianSampleCount.fill(0);
+    medianHistory = {};
+    lastFilterCapture.fill(0);
+    lastFilterInput.fill(0);
+    lastFilterOutput.fill(0);
+    lastFilterCamera.fill(-1);
 }
 
 VisionHeightSource::BodyVisionResult
@@ -1326,90 +1343,145 @@ Vision3DProcessor::calculateBodyHeight(
 VisionHeightSource::BodyVisionResult
 Vision3DProcessor::applyTemporalFilter(
     std::size_t body,
-    const VisionHeightSource::BodyVisionResult& input) const
+    const VisionHeightSource::BodyVisionResult& input,
+    uint64_t captureTimestampMs) const
 {
     if (body >= BODY_COUNT)
-    {
         return input;
-    }
 
+    std::lock_guard<std::mutex> lock(
+        temporalFilterMutex);
 
-    /*
-     * Una medición inválida NO modifica
-     * el estado del filtro.
-     */
     if (!input.valid)
     {
+        temporalFilterInitialized[body] = false;
+        medianSampleCount[body] = 0;
+        lastFilterCapture[body] = 0;
         return input;
     }
 
-
-    /*
-     * Filtro deshabilitado.
-     */
-    if (!temporalFilterConfig.enabled)
+    // No acumular muestras de una captura repetida.
+    if (captureTimestampMs != 0 &&
+        lastFilterCapture[body] == captureTimestampMs &&
+        lastFilterCamera[body] == input.camera_index)
     {
-        return input;
+        if (lastFilterInput[body] == input.height_mm)
+        {
+            auto output = input;
+            output.height_mm = lastFilterOutput[body];
+            lastFilterOutput[body] = output.height_mm;
+        return output;
+        }
+
+        // El mismo cuadro fue recalculado con otra altura.
+        temporalFilterInitialized[body] = false;
+        medianSampleCount[body] = 0;
     }
 
-
-    float alpha =
-        temporalFilterConfig.alpha;
-
-
-    if (alpha < 0.0f)
+    // Reiniciar ante cambio de camara.
+    if (lastFilterCapture[body] != 0 &&
+        lastFilterCamera[body] != input.camera_index)
     {
-        alpha = 0.0f;
-    }
-    else if (alpha > 1.0f)
-    {
-        alpha = 1.0f;
+        temporalFilterInitialized[body] = false;
+        medianSampleCount[body] = 0;
     }
 
-
-    /*
-     * Primera medición:
-     * inicializamos directamente.
-     */
-    if (!temporalFilterInitialized[body])
-    {
-        filteredHeightMm[body] =
-            static_cast<float>(
-                input.height_mm
-            );
-
-        temporalFilterInitialized[body] =
-            true;
-
-        return input;
-    }
-
+    lastFilterCapture[body] = captureTimestampMs;
+    lastFilterCamera[body] = input.camera_index;
+    lastFilterInput[body] = input.height_mm;
 
     float newHeight =
-        static_cast<float>(
-            input.height_mm
-        );
+        static_cast<float>(input.height_mm);
 
+    const auto& config = temporalFilterConfig;
 
-    filteredHeightMm[body] =
-        alpha * newHeight
-        +
-        (1.0f - alpha)
-        * filteredHeightMm[body];
+    // Mediana temporal de tres muestras.
+    if (config.median_enabled)
+    {
+        auto& history = medianHistory[body];
+        auto& count = medianSampleCount[body];
 
+        if (count < 3)
+        {
+            history[count] = newHeight;
+            ++count;
+        }
+        else
+        {
+            history[0] = history[1];
+            history[1] = history[2];
+            history[2] = newHeight;
+        }
+
+        if (count == 3)
+        {
+            auto sorted = history;
+
+            std::sort(
+                sorted.begin(),
+                sorted.end());
+
+            newHeight = sorted[1];
+        }
+    }
 
     VisionHeightSource::BodyVisionResult output =
         input;
 
+    // La mediana puede funcionar sin EMA.
+    if (!config.enabled)
+    {
+        output.height_mm =
+            static_cast<uint16_t>(
+                std::lround(newHeight));
+
+        lastFilterOutput[body] = output.height_mm;
+        return output;
+    }
+
+    if (!temporalFilterInitialized[body])
+    {
+        filteredHeightMm[body] = newHeight;
+        temporalFilterInitialized[body] = true;
+    }
+    else
+    {
+        float alpha = config.alpha;
+
+        // EMA adaptativo.
+        if (config.adaptive_enabled)
+        {
+            const float difference =
+                std::abs(
+                    newHeight -
+                    filteredHeightMm[body]);
+
+            if (difference <= config.threshold_small_mm)
+                alpha = config.alpha_small;
+
+            else if (difference <= config.threshold_medium_mm)
+                alpha = config.alpha_medium;
+
+            else if (difference <= config.threshold_large_mm)
+                alpha = config.alpha_large;
+
+            else
+                alpha = config.alpha_maximum;
+        }
+
+        alpha = std::clamp(alpha, 0.0f, 1.0f);
+
+        filteredHeightMm[body] =
+            alpha * newHeight +
+            (1.0f - alpha) *
+            filteredHeightMm[body];
+    }
 
     output.height_mm =
         static_cast<uint16_t>(
-            std::lround(
-                filteredHeightMm[body]
-            )
-        );
+            std::lround(filteredHeightMm[body]));
 
-
+    lastFilterOutput[body] = output.height_mm;
     return output;
 }
 
