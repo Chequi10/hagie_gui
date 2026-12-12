@@ -441,6 +441,54 @@ Vision3DProcessor::transformCameraToMachine(
 
 
 Vision3DProcessor::Point3D
+Vision3DProcessor::transformPointToLeveledMachine(
+    const Point3D& normalizedPoint,
+    const CameraGeometry& geometry,
+    const Orientation& selectedOrientation) const
+{
+    // Nivelar el punto local mediante la IMU de la camara.
+    const auto local = levelPointWithOrientation(
+        normalizedPoint,
+        geometry,
+        selectedOrientation);
+
+    // Desplazamiento fisico de montaje.
+    Point3D mounting {};
+    mounting.x = geometry.position_x_mm;
+    mounting.y = geometry.position_y_mm;
+    mounting.z = geometry.position_z_mm;
+
+    // Nivelar el montaje mediante la IMU de la maquina.
+    // No aplicar los offsets angulares propios de la camara.
+    const CameraGeometry neutralGeometry {};
+
+    const auto leveledMounting = levelPointWithOrientation(
+        mounting,
+        neutralGeometry,
+        orientation);
+
+    Point3D result = local;
+
+    // Conservar el criterio lateral original.
+    result.x = normalizedPoint.x + geometry.position_x_mm;
+
+    result.y = local.y + leveledMounting.y;
+
+    // Conservar la referencia vertical original.
+    if (geometry.camera_height_mm > 0.0f)
+    {
+        result.z = geometry.camera_height_mm + local.z;
+    }
+    else
+    {
+        result.z = local.z + leveledMounting.z;
+    }
+
+    return result;
+}
+
+
+Vision3DProcessor::Point3D
 Vision3DProcessor::levelPointWithOrientation(
     const Point3D& point) const
 {
@@ -678,33 +726,16 @@ bool Vision3DProcessor::getDetectionPosition3D(
             );
 
 
-        Point3D machinePoint =
-            transformCameraToMachine(
+
+        const Point3D leveledPoint =
+            transformPointToLeveledMachine(
                 normalizedPoint,
-                geometry
-            );
-
-
-        Point3D leveledPoint =
-            levelPointWithOrientation(
-                machinePoint,
                 geometry,
                 selectedOrientation
             );
 
-        if (geometry.camera_height_mm > 0.0f)
-        {
-            Point3D localLeveled =
-                levelPointWithOrientation(
-                    normalizedPoint,
-                    geometry,
-                    selectedOrientation
-                );
+        const Point3D machinePoint = leveledPoint;
 
-            leveledPoint.z =
-                geometry.camera_height_mm
-                + localLeveled.z;
-        }
 
 
         if (!std::isfinite(leveledPoint.x) ||
@@ -1135,47 +1166,16 @@ Vision3DProcessor::calculateBodyHeight(
          *    de la cámara al sistema común
          *    de coordenadas de la máquina.
          */
-        Point3D machinePoint =
-            transformCameraToMachine(
+
+        const Point3D leveledPoint =
+            transformPointToLeveledMachine(
                 normalizedPoint,
-                geometry
-            );
-
-
-        /*
-         * 3. Compensar inclinación de la máquina
-         *    utilizando la IMU.
-         */
-        Point3D leveledPoint =
-            levelPointWithOrientation(
-                machinePoint,
                 geometry,
                 selectedOrientation
             );
 
-        /*
-         * Referencia de altura de cámara.
-         *
-         * Si camera_height_mm > 0:
-         * nivelamos el punto local y sumamos
-         * la altura calibrada respecto del suelo.
-         *
-         * Si vale 0, conservamos el cálculo
-         * original para compatibilidad.
-         */
-        if (geometry.camera_height_mm > 0.0f)
-        {
-            Point3D localLeveled =
-                levelPointWithOrientation(
-                    normalizedPoint,
-                    geometry,
-                    selectedOrientation
-                );
+        const Point3D machinePoint = leveledPoint;
 
-            leveledPoint.z =
-                geometry.camera_height_mm
-                + localLeveled.z;
-        }
 
 
         /*
@@ -1636,34 +1636,10 @@ bool Vision3DProcessor::getRegionVertices(
         const auto normalized =
             normalizeAxes(point);
 
-        const auto machine =
-            transformCameraToMachine(
-                normalized, geometry);
-
-        auto leveled =
-            levelPointWithOrientation(
-                machine,
-                geometry,
-                selectedOrientation);
-
-        if (geometry.camera_height_mm > 0.0f)
-        {
-            const auto local =
-                levelPointWithOrientation(
-                    normalized,
-                    geometry,
-                    selectedOrientation);
-
-            leveled.z =
-                geometry.camera_height_mm + local.z;
-        }
-
-        Point3D result;
-        result.x = machine.x;
-        result.y = leveled.y;
-        result.z = leveled.z;
-
-        return result;
+        return transformPointToLeveledMachine(
+            normalized,
+            geometry,
+            selectedOrientation);
     };
 
     // Construir la transformacion afin.

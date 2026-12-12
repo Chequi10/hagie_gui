@@ -575,6 +575,12 @@ private:
         const CameraGeometry& geometry
     ) const;
 
+    Point3D transformPointToLeveledMachine(
+        const Point3D& normalizedPoint,
+        const CameraGeometry& geometry,
+        const Orientation& selectedOrientation
+    ) const;
+
     VisionHeightSource::BodyVisionResult
     applyTemporalFilter(
         std::size_t body,

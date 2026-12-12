@@ -9658,7 +9658,11 @@ QWidget *MainWindow::createConfigurationPage()
 
                 vision3DWorker->stop();
 
-                vision3DWorker->clearMachineOrientationOverride();
+                // Referencia horizontal de la maquina en SVO2.
+                vision3DWorker->setMachineOrientationOverride(
+                    0.0f,
+                    0.0f
+                );
 
 
                 if (vision3DProcessor != nullptr)
