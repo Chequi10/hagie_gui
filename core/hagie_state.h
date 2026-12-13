@@ -28,6 +28,10 @@ public:
          */
         uint16_t height_mm = 0;
 
+        // Instante de recepcion de la altura del encoder.
+        // Unidad: milisegundos de steady_clock.
+        uint64_t encoder_timestamp_ms = 0;
+
                 /*
          * Conteo bruto recibido del encoder.
          *

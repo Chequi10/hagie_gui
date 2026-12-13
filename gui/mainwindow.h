@@ -1088,6 +1088,43 @@ private:
 
     void updateAnticipationPreview();
 
+    // Anticipacion con camaras y encoders reales.
+    TravelDistanceTracker realAnticipationTravelTracker;
+    HeightAnticipationController realAnticipationController;
+
+    bool realAnticipationInitialized = false;
+
+    uint64_t realAnticipationLastCaptureMs = 0;
+    uint64_t realAnticipationLastEncoderMs = 0;
+
+    double realAnticipationEncoderMm = 0.0;
+    double realAnticipationEncoderVelocity = 0.0;
+
+    int realAnticipationLastCamera = -1;
+
+    int realAnticipationLastSpeedSource = -1;
+
+    uint64_t realAnticipationLastPulses = 0;
+    uint64_t realAnticipationLastSpeedRxMs = 0;
+    uint32_t realAnticipationLastUptimeMs = 0;
+
+    double realAnticipationLastPulsesPerMeter = 0.0;
+    double realAnticipationLastManualSpeed = 0.0;
+
+    struct RealTravelSample
+    {
+        uint64_t timestamp_ms = 0;
+        double distance_mm = 0.0;
+    };
+
+    std::deque<RealTravelSample>
+        realAnticipationTravelHistory;
+
+    HeightAnticipationController::Result
+        realAnticipationResult {};
+
+    void updateRealAnticipation();
+
     void updateDashboard();
 
     void updateSystemStatus();

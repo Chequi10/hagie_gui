@@ -27,6 +27,15 @@ void HagieState::setBodyHeight(
 
     bodies[body].height_mm =
         height_mm;
+
+    bodies[body].encoder_timestamp_ms =
+        static_cast<uint64_t>(
+            std::chrono::duration_cast<
+                std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now()
+                        .time_since_epoch()
+                ).count()
+        );
 }
 
 void HagieState::setBodyEncoderRawCount(

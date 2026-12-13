@@ -14224,9 +14224,415 @@ void MainWindow::updateAnticipationPreview()
             << "mm";
 }
 
+
+void MainWindow::updateRealAnticipation()
+{
+    constexpr std::size_t body = 5;
+    constexpr uint64_t encoderTimeoutMs = 500;
+    constexpr uint64_t visionTimeoutMs = 500;
+
+    const auto resetReal = [this]()
+    {
+        if (realAnticipationInitialized)
+            qInfo() << "[ANTICIPACION REAL] RESET";
+
+        realAnticipationTravelTracker.reset();
+        realAnticipationController.reset();
+
+        realAnticipationInitialized = false;
+        realAnticipationLastCaptureMs = 0;
+        realAnticipationLastEncoderMs = 0;
+        realAnticipationLastCamera = -1;
+        realAnticipationLastSpeedSource = -1;
+        realAnticipationLastPulses = 0;
+        realAnticipationLastSpeedRxMs = 0;
+        realAnticipationLastUptimeMs = 0;
+        realAnticipationLastPulsesPerMeter = 0.0;
+        realAnticipationLastManualSpeed = 0.0;
+        realAnticipationTravelHistory.clear();
+
+        realAnticipationEncoderMm = 0.0;
+        realAnticipationEncoderVelocity = 0.0;
+
+        realAnticipationResult = {};
+    };
+
+    // Exclusivamente camaras 3D reales.
+    if (!configVisionSourceCombo ||
+        configVisionSourceCombo->currentIndex() != 2 ||
+        !state ||
+        !visionHeightSource ||
+        !visionHeightSource->isRunning() ||
+        !heightTargetController ||
+        !configSpeedSourceCombo)
+    {
+        resetReal();
+        return;
+    }
+
+    const auto system = state->getSystemState();
+    const auto encoder = state->getBodyState(body);
+
+    const auto result = visionHeightSource->getResult();
+    const auto& vision = result.bodies[body];
+
+    const uint64_t nowMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<
+            std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()
+                    .time_since_epoch()).count());
+
+    const int speedSource =
+        configSpeedSourceCombo->currentData().toInt();
+
+    const bool sensorMode = speedSource != 0;
+
+    const auto speedState = state->getSpeedState();
+
+    const double pulsesPerMeter =
+        configSpeedPulsesPerMeterSpin
+            ? configSpeedPulsesPerMeterSpin->value()
+            : 0.0;
+
+    const bool sensorFresh =
+        speedState.valid &&
+        speedState.received_ms != 0 &&
+        nowMs >= speedState.received_ms &&
+        nowMs - speedState.received_ms <= 500 &&
+        std::isfinite(pulsesPerMeter) &&
+        pulsesPerMeter > 0.0;
+
+    const double speedKmh =
+        sensorMode
+            ? (sensorFresh
+                ? (speedState.frequency_millihz / 1000.0)
+                    * 3.6 / pulsesPerMeter
+                : 0.0)
+            : getForwardSpeedKmh();
+
+    if (sensorMode && !sensorFresh)
+    {
+        resetReal();
+        return;
+    }
+
+    // Validar conexion, referencia y telemetria.
+    if (!system.stm32_connected ||
+        !system.vision_running ||
+        system.system_faults != 0 ||
+        encoder.faults != 0 ||
+        !encoder.encoder_referenced ||
+        !bodyCalibration[body].calibrated ||
+        !vision.valid ||
+        vision.playback_frame_valid ||
+        !std::isfinite(speedKmh) ||
+        speedKmh < 0.1 ||
+        encoder.encoder_timestamp_ms == 0 ||
+        nowMs < encoder.encoder_timestamp_ms ||
+        nowMs - encoder.encoder_timestamp_ms >
+            encoderTimeoutMs ||
+        vision.capture_timestamp_ms == 0 ||
+        nowMs < vision.capture_timestamp_ms ||
+        nowMs - vision.capture_timestamp_ms >
+            visionTimeoutMs)
+    {
+        resetReal();
+        return;
+    }
+
+    const auto config =
+        getAnticipationConfiguration(body);
+
+    const auto previousConfig =
+        realAnticipationController
+            .getBodyConfiguration(body);
+
+    const bool configChanged =
+        config.enabled != previousConfig.enabled ||
+        config.detection_distance_mm !=
+            previousConfig.detection_distance_mm ||
+        config.up_speed_mm_s !=
+            previousConfig.up_speed_mm_s ||
+        config.down_speed_mm_s !=
+            previousConfig.down_speed_mm_s ||
+        config.hydraulic_delay_ms !=
+            previousConfig.hydraulic_delay_ms ||
+        config.down_anticipation_ms !=
+            previousConfig.down_anticipation_ms ||
+        config.deadband_mm !=
+            previousConfig.deadband_mm;
+
+    const bool travelChanged =
+        realAnticipationLastSpeedSource != speedSource ||
+        (sensorMode &&
+         (realAnticipationLastPulsesPerMeter !=
+              pulsesPerMeter ||
+          speedState.total_pulses <
+              realAnticipationLastPulses ||
+          speedState.received_ms <
+              realAnticipationLastSpeedRxMs ||
+          (speedState.uptime_ms -
+              realAnticipationLastUptimeMs) >
+                  0x80000000U ||
+          (realAnticipationLastSpeedRxMs != 0 &&
+           speedState.received_ms -
+               realAnticipationLastSpeedRxMs > 500))) ||
+        (!sensorMode &&
+         realAnticipationLastManualSpeed != speedKmh);
+
+    if (!realAnticipationInitialized ||
+        travelChanged ||
+        configChanged ||
+        realAnticipationLastCamera !=
+            vision.camera_index ||
+        vision.capture_timestamp_ms <
+            realAnticipationLastCaptureMs ||
+        encoder.encoder_timestamp_ms <
+            realAnticipationLastEncoderMs)
+    {
+        resetReal();
+
+        realAnticipationController
+            .setBodyConfiguration(body, config);
+
+        realAnticipationEncoderMm =
+            encoder.height_mm;
+
+        realAnticipationLastEncoderMs =
+            encoder.encoder_timestamp_ms;
+
+        realAnticipationLastCamera =
+            vision.camera_index;
+
+        realAnticipationLastSpeedSource = speedSource;
+        realAnticipationLastPulsesPerMeter = pulsesPerMeter;
+        realAnticipationLastManualSpeed = speedKmh;
+
+        realAnticipationInitialized = true;
+
+        qInfo() << "[ANTICIPACION REAL] INICIO"
+                << "Cuerpo:" << body + 1
+                << "Encoder:" << encoder.height_mm
+                << "Distancia deteccion:"
+                << config.detection_distance_mm;
+    }
+
+    // Calcular velocidad vertical solo con
+    // una nueva medicion del encoder.
+    if (encoder.encoder_timestamp_ms >
+        realAnticipationLastEncoderMs)
+    {
+        const double dt =
+            static_cast<double>(
+                encoder.encoder_timestamp_ms -
+                realAnticipationLastEncoderMs) / 1000.0;
+
+        if (dt > 0.5)
+        {
+            resetReal();
+            return;
+        }
+
+        realAnticipationEncoderVelocity =
+            (static_cast<double>(encoder.height_mm) -
+             realAnticipationEncoderMm) / dt;
+
+        realAnticipationEncoderMm =
+            encoder.height_mm;
+
+        realAnticipationLastEncoderMs =
+            encoder.encoder_timestamp_ms;
+    }
+
+    // Actualizar distancia segun la fuente seleccionada.
+    const auto previousTravel =
+        realAnticipationTravelTracker.getResult();
+
+    TravelDistanceTracker::Result travel;
+
+    uint64_t travelTimestampMs = nowMs;
+
+    if (sensorMode)
+    {
+        travelTimestampMs = speedState.received_ms;
+
+        travel = realAnticipationTravelTracker.updateSensor(
+            speedState.total_pulses,
+            pulsesPerMeter,
+            speedKmh,
+            speedState.uptime_ms,
+            sensorFresh);
+
+        realAnticipationLastPulses =
+            speedState.total_pulses;
+
+        realAnticipationLastSpeedRxMs =
+            speedState.received_ms;
+
+        realAnticipationLastUptimeMs =
+            speedState.uptime_ms;
+    }
+    else
+    {
+        travel = realAnticipationTravelTracker.updateManual(
+            speedKmh, nowMs);
+    }
+
+    if (!travel.valid ||
+        (previousTravel.valid &&
+         travel.distance_mm < previousTravel.distance_mm))
+    {
+        resetReal();
+        return;
+    }
+
+    auto& history = realAnticipationTravelHistory;
+
+    if (!history.empty() &&
+        travelTimestampMs < history.back().timestamp_ms)
+    {
+        resetReal();
+        return;
+    }
+
+    if (!history.empty() &&
+        travelTimestampMs == history.back().timestamp_ms)
+    {
+        history.back().distance_mm = travel.distance_mm;
+    }
+    else
+    {
+        history.push_back(
+            {travelTimestampMs, travel.distance_mm});
+    }
+
+    // Conservar cinco segundos de historial.
+    while (history.size() > 2 &&
+           nowMs - history[1].timestamp_ms > 5000)
+    {
+        history.pop_front();
+    }
+
+    // Estimar la distancia actual entre mensajes del sensor.
+    const double currentDistanceMm =
+        travel.distance_mm +
+        static_cast<double>(nowMs - travelTimestampMs)
+            * speedKmh / 3.6;
+
+    // Incorporar solamente capturas nuevas.
+    if (vision.capture_timestamp_ms !=
+        realAnticipationLastCaptureMs)
+    {
+        const auto target =
+            heightTargetController->calculateTarget(
+                body,
+                vision.height_mm,
+                vision.valid);
+
+        if (!target.valid)
+        {
+            resetReal();
+            return;
+        }
+
+        const uint64_t captureMs =
+            vision.capture_timestamp_ms;
+
+        double captureDistanceMm = 0.0;
+        bool capturePositionValid = false;
+
+        if (!history.empty() &&
+            captureMs >= history.front().timestamp_ms &&
+            captureMs <= history.back().timestamp_ms)
+        {
+            for (std::size_t i = 0; i < history.size(); ++i)
+            {
+                const auto& right = history[i];
+
+                if (right.timestamp_ms == captureMs)
+                {
+                    captureDistanceMm = right.distance_mm;
+                    capturePositionValid = true;
+                    break;
+                }
+
+                if (i > 0 && right.timestamp_ms > captureMs)
+                {
+                    const auto& left = history[i - 1];
+
+                    const double fraction =
+                        static_cast<double>(
+                            captureMs - left.timestamp_ms) /
+                        static_cast<double>(
+                            right.timestamp_ms -
+                            left.timestamp_ms);
+
+                    captureDistanceMm =
+                        left.distance_mm +
+                        fraction *
+                        (right.distance_mm -
+                         left.distance_mm);
+
+                    capturePositionValid = true;
+                    break;
+                }
+            }
+        }
+
+        if (capturePositionValid)
+        {
+            realAnticipationController.addSample(
+                body,
+                captureDistanceMm,
+                target.target_mm,
+                true);
+
+            realAnticipationLastCaptureMs = captureMs;
+        }
+    }
+
+    // Calcular objetivo con el encoder fisico.
+    realAnticipationResult =
+        realAnticipationController.calculate(
+            body,
+            currentDistanceMm,
+            speedKmh,
+            realAnticipationEncoderMm,
+            realAnticipationEncoderVelocity);
+
+    qInfo() << "[ANTICIPACION REAL]"
+            << "Cuerpo:" << body + 1
+            << "Velocidad:" << speedKmh
+            << "Fuente:"
+            << (sensorMode ? "SENSOR" : "MANUAL")
+            << "Distancia:" << currentDistanceMm
+            << "Distancia medida:" << travel.distance_mm
+            << "Pulsos:" << speedState.total_pulses
+            << "Historial:" << history.size()
+            << "Vision:" << vision.height_mm
+            << "Encoder:" << realAnticipationEncoderMm
+            << "VelVertical:"
+            << realAnticipationEncoderVelocity
+            << "Objetivo:"
+            << realAnticipationResult.target_mm
+            << "Valido:"
+            << realAnticipationResult.valid
+            << "Insuficiente:"
+            << realAnticipationResult.insufficient_anticipation
+            << "EdadEncoder:"
+            << nowMs - encoder.encoder_timestamp_ms
+            << "EdadVision:"
+            << nowMs - vision.capture_timestamp_ms;
+
+    // IMPORTANTE:
+    // Funcion exclusivamente de diagnostico.
+    // No enviar consignas al STM32.
+}
+
 void MainWindow::updateDashboard()
 {
     updateAnticipationPreview();
+    updateRealAnticipation();
     updateSpeedUi();
     if (state == nullptr)
     {
