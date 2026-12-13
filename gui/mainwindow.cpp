@@ -396,7 +396,9 @@ MainWindow::MainWindow(
                                 testAutoEnabled[body] =
                                     false;
                                 testVisionAutoEnabled[body] =
-                                    false;    
+                                    false;
+                                visionLossSinceMs[body] = 0;
+                                spatialGapSinceMs[body] = 0;
 
                                 /*
                                  * Estado visual MANUAL.
@@ -497,6 +499,8 @@ MainWindow::MainWindow(
 
                             testVisionAutoEnabled[body] =
                                 false;
+                            visionLossSinceMs[body] = 0;
+                            spatialGapSinceMs[body] = 0;
 
 
                             if (testModeLabels[body] != nullptr)
@@ -1176,6 +1180,8 @@ void MainWindow::updateTestPage()
 
             testVisionAutoEnabled[body] =
                 false;
+            visionLossSinceMs[body] = 0;
+            spatialGapSinceMs[body] = 0;
 
 
             testModeLabels[body]
@@ -2527,6 +2533,8 @@ QWidget *MainWindow::createDashboardPage()
 
                 testVisionAutoEnabled[body] =
                     false;
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
 
                 if (state != nullptr)
                 {
@@ -3327,6 +3335,8 @@ void MainWindow::recoverCameras()
     {
         testAutoEnabled[body] = false;
         testVisionAutoEnabled[body] = false;
+        visionLossSinceMs[body] = 0;
+        spatialGapSinceMs[body] = 0;
 
         if (state != nullptr)
             state->setBodyAutoMode(body, false);
@@ -5663,7 +5673,9 @@ QWidget *MainWindow::createTestsPage()
             false;
 
         testVisionAutoEnabled[body] =
-            false;    
+            false;
+        visionLossSinceMs[body] = 0;
+        spatialGapSinceMs[body] = 0;
 
 
         /*
@@ -5683,6 +5695,8 @@ QWidget *MainWindow::createTestsPage()
 
                 testVisionAutoEnabled[body] =
                     false;
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
 
                 testAutoButtons[body]
                     ->setStyleSheet(
@@ -5762,6 +5776,8 @@ QWidget *MainWindow::createTestsPage()
 
                 testVisionAutoEnabled[body] =
                     false;
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
 
                 testManualButtons[body]
                     ->setStyleSheet(
@@ -5873,6 +5889,8 @@ QWidget *MainWindow::createTestsPage()
 
                 testVisionAutoEnabled[body] =
                     true;
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
 
 
                 /*
@@ -5939,6 +5957,8 @@ QWidget *MainWindow::createTestsPage()
                 {
                     testAutoEnabled[body] = false;
                     testVisionAutoEnabled[body] = false;
+                    visionLossSinceMs[body] = 0;
+                    spatialGapSinceMs[body] = 0;
 
                     stm32Worker->setValveCommand(
                         static_cast<uint8_t>(body), 0);
@@ -5947,7 +5967,7 @@ QWidget *MainWindow::createTestsPage()
                         "Modo: MANUAL - V5 NO DISPONIBLE");
 
                     testModeLabels[body]->setStyleSheet(
-                        "font-weight: bold; color: orange;");
+                        "font-weight: bold; color: red;");
 
                     testVisionAutoButtons[body]
                         ->setStyleSheet("");
@@ -5968,6 +5988,23 @@ QWidget *MainWindow::createTestsPage()
 
                     return;
                 }
+
+
+                const bool insufficient =
+                    realAnticipationBodies[body]
+                        .realAnticipationResult.insufficient_anticipation;
+
+                testModeLabels[body]->setText(
+                    insufficient
+                        ? "Modo: AUTO VISIÓN - ANTICIPACIÓN INSUFICIENTE"
+                        : "Modo: AUTO VISIÓN - V5 ACTIVO"
+                );
+
+                testModeLabels[body]->setStyleSheet(
+                    insufficient
+                        ? "font-weight: bold; color: orange;"
+                        : "font-weight: bold; color: green;"
+                );
 
 
                 /*
@@ -6125,6 +6162,8 @@ QWidget *MainWindow::createTestsPage()
 
                 testVisionAutoEnabled[body] =
                     false;
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
 
 
                 testModeLabels[body]
@@ -6393,6 +6432,104 @@ QWidget *MainWindow::createTestsPage()
                     bool bodyCovered =
                         isBodyCoveredByActiveCamera(body);
 
+                    // Tolerancia exclusivamente para perdida
+                    // momentanea de altura con telemetria valida.
+                    const auto& real = realAnticipationBodies[body];
+                    const auto& cal = bodyCalibration[body];
+
+                    const bool safeToWait =
+                        system.stm32_connected &&
+                        system.vision_running &&
+                        system.system_faults == 0 &&
+                        bodyState.faults == 0 &&
+                        bodyState.encoder_referenced &&
+                        cal.referenced &&
+                        cal.calibrated &&
+                        bodyState.height_mm >= cal.realMinimumHeightMm &&
+                        bodyState.height_mm <= cal.realMaximumHeightMm &&
+                        bodyState.encoder_timestamp_ms != 0 &&
+                        nowMs >= bodyState.encoder_timestamp_ms &&
+                        nowMs - bodyState.encoder_timestamp_ms <= 500 &&
+                        bodyCovered &&
+                        real.realAnticipationInitialized &&
+                        configVisionLossToleranceCheck &&
+                        configVisionLossToleranceCheck->isChecked() &&
+                        configVisionLossToleranceSpin;
+
+                    // Iniciar la espera aunque el temporizador
+                    // de AUTO detecte primero la perdida.
+                    const bool recentInvalidVision =
+                        !bodyState.vision_valid &&
+                        bodyState.vision_timestamp_ms != 0 &&
+                        nowMs >= bodyState.vision_timestamp_ms &&
+                        nowMs - bodyState.vision_timestamp_ms <=
+                            visionStaleTimeoutMs;
+
+                    if (visionLossSinceMs[body] == 0 &&
+                        safeToWait &&
+                        recentInvalidVision)
+                    {
+                        visionLossSinceMs[body] = nowMs;
+
+                        stm32Worker->setValveCommand(
+                            static_cast<uint8_t>(body), 0);
+
+                        qWarning()
+                            << "[V5 VISION] PERDIDA DESDE AUTO"
+                            << "Cuerpo:" << body + 1;
+                    }
+
+                    if (visionLossSinceMs[body] != 0)
+                    {
+                        const uint64_t elapsed =
+                            nowMs - visionLossSinceMs[body];
+
+                        const uint64_t tolerance =
+                            static_cast<uint64_t>(
+                                configVisionLossToleranceSpin->value());
+
+                        if (safeToWait && elapsed < tolerance)
+                        {
+                            stm32Worker->setValveCommand(
+                                static_cast<uint8_t>(body), 0);
+
+                            testModeLabels[body]->setText(
+                                QString("Modo: AUTO VISIÓN - ESPERANDO VISIÓN (%1 ms)")
+                                    .arg(static_cast<qulonglong>(elapsed)));
+
+                            testModeLabels[body]->setStyleSheet(
+                                "font-weight: bold; color: orange;");
+
+                            continue;
+                        }
+
+                        testVisionAutoEnabled[body] = false;
+                        visionLossSinceMs[body] = 0;
+                        spatialGapSinceMs[body] = 0;
+
+                        stm32Worker->setValveCommand(
+                            static_cast<uint8_t>(body), 0);
+
+                        testModeLabels[body]->setText(
+                            "Modo: MANUAL - PÉRDIDA DE VISIÓN");
+
+                        testModeLabels[body]->setStyleSheet(
+                            "font-weight: bold; color: red;");
+
+                        testVisionAutoButtons[body]->setStyleSheet("");
+
+                        testManualButtons[body]->setStyleSheet(
+                            "font-weight: bold;"
+                            "background-color: lightgreen;");
+
+                        qWarning()
+                            << "[V5 VISION] CANCELADO"
+                            << "Cuerpo:" << body + 1
+                            << "Tiempo:" << elapsed;
+
+                        continue;
+                    }
+
                     if (!system.stm32_connected ||
                         !system.vision_running ||
                         !visionFresh ||
@@ -6434,6 +6571,8 @@ QWidget *MainWindow::createTestsPage()
                     {
                         testVisionAutoEnabled[body] =
                             false;
+                        visionLossSinceMs[body] = 0;
+                        spatialGapSinceMs[body] = 0;
 
                         testModeLabels[body]
                             ->setText(
@@ -6475,6 +6614,59 @@ QWidget *MainWindow::createTestsPage()
                     * La cámara está aproximadamente 300 mm
                     * por delante del cuerpo.
                     */
+                    // Espera espacial: no enviar consignas
+                    // mientras el corte atraviesa datos invalidos.
+                    if (real.realAnticipationResult.spatial_gap)
+                    {
+                        const bool freshSpatialResult =
+                            real.realAnticipationResultTimestampMs != 0 &&
+                            nowMs >= real.realAnticipationResultTimestampMs &&
+                            nowMs - real.realAnticipationResultTimestampMs <= 200;
+
+                        if (safeToWait &&
+                            visionFresh &&
+                            freshSpatialResult)
+                        {
+                            if (spatialGapSinceMs[body] == 0)
+                            {
+                                spatialGapSinceMs[body] = nowMs;
+
+                                qWarning()
+                                    << "[V5 ESPACIAL] ESPERA"
+                                    << "Cuerpo:" << body + 1;
+                            }
+
+                            const uint64_t elapsed =
+                                nowMs - spatialGapSinceMs[body];
+
+                            if (elapsed < static_cast<uint64_t>(
+                                    configVisionLossToleranceSpin->value()))
+                            {
+                                stm32Worker->setValveCommand(
+                                    static_cast<uint8_t>(body), 0);
+
+                                testModeLabels[body]->setText(
+                                    "Modo: AUTO VISIÓN - ESPERA ESPACIAL");
+
+                                testModeLabels[body]->setStyleSheet(
+                                    "font-weight: bold; color: orange;");
+
+                                continue;
+                            }
+                        }
+
+                        // Si no cumple las condiciones,
+                        // la validacion normal cancela AUTO.
+                    }
+                    else if (spatialGapSinceMs[body] != 0)
+                    {
+                        spatialGapSinceMs[body] = 0;
+
+                        qInfo()
+                            << "[V5 ESPACIAL] FIN DE TRAMO"
+                            << "Cuerpo:" << body + 1;
+                    }
+
                     uint16_t targetMm = 0;
 
                 const bool targetValid =
@@ -6486,6 +6678,8 @@ QWidget *MainWindow::createTestsPage()
                 {
                     testAutoEnabled[body] = false;
                     testVisionAutoEnabled[body] = false;
+                    visionLossSinceMs[body] = 0;
+                    spatialGapSinceMs[body] = 0;
 
                     stm32Worker->setValveCommand(
                         static_cast<uint8_t>(body), 0);
@@ -6494,7 +6688,7 @@ QWidget *MainWindow::createTestsPage()
                         "Modo: MANUAL - V5 NO DISPONIBLE");
 
                     testModeLabels[body]->setStyleSheet(
-                        "font-weight: bold; color: orange;");
+                        "font-weight: bold; color: red;");
 
                     testVisionAutoButtons[body]
                         ->setStyleSheet("");
@@ -6515,6 +6709,23 @@ QWidget *MainWindow::createTestsPage()
 
                     continue;
                 }
+
+
+                    const bool insufficient =
+                        realAnticipationBodies[body]
+                            .realAnticipationResult.insufficient_anticipation;
+
+                    testModeLabels[body]->setText(
+                        insufficient
+                            ? "Modo: AUTO VISIÓN - ANTICIPACIÓN INSUFICIENTE"
+                            : "Modo: AUTO VISIÓN - V5 ACTIVO"
+                    );
+
+                    testModeLabels[body]->setStyleSheet(
+                        insufficient
+                            ? "font-weight: bold; color: orange;"
+                            : "font-weight: bold; color: green;"
+                    );
 
 
                     /*
@@ -6580,6 +6791,8 @@ QWidget *MainWindow::createTestsPage()
 
                 testVisionAutoEnabled[body] =
                     false;
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
 
 
                 testModeLabels[body]
@@ -9300,6 +9513,40 @@ QWidget *MainWindow::createConfigurationPage()
     cameraGeneralConfigLayout->addLayout(
         visionDataTimeoutLayout
     );
+
+    configVisionLossToleranceCheck =
+        new QCheckBox("Tolerancia a perdida momentanea de vision");
+
+    configVisionLossToleranceCheck->setChecked(true);
+
+    cameraGeneralConfigLayout->addWidget(
+        configVisionLossToleranceCheck);
+
+    QHBoxLayout *visionLossToleranceLayout =
+        new QHBoxLayout();
+
+    visionLossToleranceLayout->addWidget(
+        new QLabel("Tiempo maximo de perdida (ms):"));
+
+    configVisionLossToleranceSpin = new QSpinBox();
+
+    configVisionLossToleranceSpin->setRange(100, 2000);
+    configVisionLossToleranceSpin->setSingleStep(50);
+    configVisionLossToleranceSpin->setValue(500);
+
+    visionLossToleranceLayout->addWidget(
+        configVisionLossToleranceSpin);
+
+    visionLossToleranceLayout->addStretch();
+
+    cameraGeneralConfigLayout->addLayout(
+        visionLossToleranceLayout);
+
+    connect(configVisionLossToleranceCheck,
+            &QCheckBox::toggled,
+            configVisionLossToleranceSpin,
+            &QSpinBox::setEnabled);
+
 
 
     generalPageLayout->addWidget(
@@ -14276,10 +14523,54 @@ void MainWindow::updateRealAnticipationBody(
     constexpr uint64_t encoderTimeoutMs = 500;
     constexpr uint64_t visionTimeoutMs = 500;
 
-    const auto resetReal = [&real, body]()
+    const auto resetReal = [this, &real, body](const char* motivo)
     {
+        // Un reinicio de V5 invalida el AUTO anterior.
+        if (testVisionAutoEnabled[body])
+        {
+            testAutoEnabled[body] = false;
+            testVisionAutoEnabled[body] = false;
+            visionLossSinceMs[body] = 0;
+            spatialGapSinceMs[body] = 0;
+
+            if (stm32Worker)
+                stm32Worker->setValveCommand(
+                    static_cast<uint8_t>(body), 0);
+
+            if (testModeLabels[body])
+            {
+                testModeLabels[body]->setText(
+                    QString("Modo: MANUAL - %1")
+                        .arg(QString::fromUtf8(motivo)));
+
+                testModeLabels[body]->setStyleSheet(
+                    "font-weight: bold; color: red;");
+            }
+
+            if (testVisionAutoButtons[body])
+                testVisionAutoButtons[body]->setStyleSheet("");
+
+            if (testAutoButtons[body])
+                testAutoButtons[body]->setStyleSheet("");
+
+            if (testManualButtons[body])
+                testManualButtons[body]->setStyleSheet(
+                    "font-weight: bold;"
+                    "background-color: lightgreen;");
+
+            qWarning()
+                << "[V5 VISION] CANCELACION DEFINITIVA"
+                << "Cuerpo:" << body + 1
+                << "Motivo:" << motivo;
+        }
+
+        visionLossSinceMs[body] = 0;
+        spatialGapSinceMs[body] = 0;
+
         if (real.realAnticipationInitialized)
-            qInfo() << "[ANTICIPACION REAL] RESET" << "Cuerpo:" << body + 1;
+            qInfo() << "[ANTICIPACION REAL] RESET"
+                    << "Cuerpo:" << body + 1
+                    << "Motivo:" << motivo;
 
         real.realAnticipationTravelTracker.reset();
         real.realAnticipationController.reset();
@@ -14312,7 +14603,7 @@ void MainWindow::updateRealAnticipationBody(
         !heightTargetController ||
         !configSpeedSourceCombo)
     {
-        resetReal();
+        resetReal("FUENTE 3D NO DISPONIBLE");
         return;
     }
 
@@ -14321,7 +14612,7 @@ void MainWindow::updateRealAnticipationBody(
         !configBodyEnabledCheck[body]->isChecked() ||
         !isBodyCoveredByActiveCamera(body))
     {
-        resetReal();
+        resetReal("CUERPO SIN HABILITACION O COBERTURA");
         return;
     }
 
@@ -14367,7 +14658,7 @@ void MainWindow::updateRealAnticipationBody(
 
     if (sensorMode && !sensorFresh)
     {
-        resetReal();
+        resetReal("SENSOR AVANCE SIN DATOS");
         return;
     }
 
@@ -14378,7 +14669,6 @@ void MainWindow::updateRealAnticipationBody(
         encoder.faults != 0 ||
         !encoder.encoder_referenced ||
         !bodyCalibration[body].calibrated ||
-        !vision.valid ||
         vision.playback_frame_valid ||
         !std::isfinite(speedKmh) ||
         speedKmh < 0.1 ||
@@ -14391,8 +14681,74 @@ void MainWindow::updateRealAnticipationBody(
         nowMs - vision.capture_timestamp_ms >
             visionTimeoutMs)
     {
-        resetReal();
+        if (real.realAnticipationInitialized)
+        {
+            qWarning()
+                << "[V5 CAUSA RESET]"
+                << "Cuerpo:" << body + 1
+                << "STM32:" << system.stm32_connected
+                << "VisionRunning:" << system.vision_running
+                << "SystemFaults:" << system.system_faults
+                << "EncoderFaults:" << encoder.faults
+                << "Referenciado:" << encoder.encoder_referenced
+                << "Calibrado:" << bodyCalibration[body].calibrated
+                << "VisionValida:" << vision.valid
+                << "Playback:" << vision.playback_frame_valid
+                << "Velocidad:" << speedKmh
+                << "Ahora:" << nowMs
+                << "TimestampEncoder:" << encoder.encoder_timestamp_ms
+                << "TimestampVision:" << vision.capture_timestamp_ms
+                << "EdadEncoder:"
+                << (static_cast<int64_t>(nowMs) -
+                    static_cast<int64_t>(encoder.encoder_timestamp_ms))
+                << "EdadVision:"
+                << (static_cast<int64_t>(nowMs) -
+                    static_cast<int64_t>(vision.capture_timestamp_ms));
+        }
+
+        resetReal("TELEMETRIA O ESTADO INVALIDO");
         return;
+    }
+
+    const bool visionMissing = !vision.valid;
+
+    if (visionMissing)
+    {
+        const bool toleranceEnabled =
+            configVisionLossToleranceCheck &&
+            configVisionLossToleranceCheck->isChecked() &&
+            configVisionLossToleranceSpin;
+
+        if (!toleranceEnabled ||
+            !testVisionAutoEnabled[body] ||
+            !real.realAnticipationInitialized ||
+            !stm32Worker)
+        {
+            resetReal("ALTURA VISION INVALIDA");
+            return;
+        }
+
+        if (visionLossSinceMs[body] == 0)
+        {
+            visionLossSinceMs[body] = nowMs;
+
+            stm32Worker->setValveCommand(
+                static_cast<uint8_t>(body), 0);
+
+            qWarning()
+                << "[V5 VISION] PERDIDA"
+                << "Cuerpo:" << body + 1;
+        }
+
+        const uint64_t toleranceMs =
+            static_cast<uint64_t>(
+                configVisionLossToleranceSpin->value());
+
+        if (nowMs - visionLossSinceMs[body] >= toleranceMs)
+        {
+            resetReal("TOLERANCIA VISION SUPERADA");
+            return;
+        }
     }
 
     const auto config =
@@ -14438,14 +14794,15 @@ void MainWindow::updateRealAnticipationBody(
     if (!real.realAnticipationInitialized ||
         travelChanged ||
         configChanged ||
-        real.realAnticipationLastCamera !=
-            vision.camera_index ||
-        vision.capture_timestamp_ms <
-            real.realAnticipationLastCaptureMs ||
+        (!visionMissing &&
+         (real.realAnticipationLastCamera !=
+              vision.camera_index ||
+          vision.capture_timestamp_ms <
+              real.realAnticipationLastCaptureMs)) ||
         encoder.encoder_timestamp_ms <
             real.realAnticipationLastEncoderMs)
     {
-        resetReal();
+        resetReal("CAMBIO CONFIGURACION CAMARA O TIMESTAMP");
 
         real.realAnticipationController
             .setBodyConfiguration(body, config);
@@ -14484,7 +14841,7 @@ void MainWindow::updateRealAnticipationBody(
 
         if (dt > 0.5)
         {
-            resetReal();
+            resetReal("INTERVALO ENCODER MAYOR A 500 MS");
             return;
         }
 
@@ -14537,7 +14894,7 @@ void MainWindow::updateRealAnticipationBody(
         (previousTravel.valid &&
          travel.distance_mm < previousTravel.distance_mm))
     {
-        resetReal();
+        resetReal("DISTANCIA INVALIDA O RETROCESO");
         return;
     }
 
@@ -14546,7 +14903,7 @@ void MainWindow::updateRealAnticipationBody(
     if (!history.empty() &&
         travelTimestampMs < history.back().timestamp_ms)
     {
-        resetReal();
+        resetReal("TIMESTAMP AVANCE RETROCEDE");
         return;
     }
 
@@ -14583,9 +14940,9 @@ void MainWindow::updateRealAnticipationBody(
                 vision.height_mm,
                 vision.valid);
 
-        if (!target.valid)
+        if (!visionMissing && !target.valid)
         {
-            resetReal();
+            resetReal("OBJETIVO ALTURA INVALIDO");
             return;
         }
 
@@ -14638,11 +14995,20 @@ void MainWindow::updateRealAnticipationBody(
             real.realAnticipationController.addSample(
                 body,
                 captureDistanceMm,
-                target.target_mm,
-                true);
+                visionMissing ? 0 : target.target_mm,
+                !visionMissing && target.valid);
 
             real.realAnticipationLastCaptureMs = captureMs;
         }
+    }
+
+    // Conservar avance e historial durante la perdida.
+    // No utilizar consignas anteriores.
+    if (visionMissing)
+    {
+        real.realAnticipationResult = {};
+        real.realAnticipationResultTimestampMs = 0;
+        return;
     }
 
     // Calcular objetivo con el encoder fisico.
@@ -14655,7 +15021,38 @@ void MainWindow::updateRealAnticipationBody(
             real.realAnticipationEncoderVelocity);
 
     real.realAnticipationResultTimestampMs =
-        real.realAnticipationResult.valid ? nowMs : 0;
+        (real.realAnticipationResult.valid ||
+         real.realAnticipationResult.spatial_gap) ? nowMs : 0;
+
+    // Recuperar AUTO solamente con una captura nueva
+    // incorporada al historial y un resultado V5 valido.
+    if (visionLossSinceMs[body] != 0 &&
+        testVisionAutoEnabled[body] &&
+        configVisionLossToleranceCheck &&
+        configVisionLossToleranceCheck->isChecked() &&
+        configVisionLossToleranceSpin &&
+        nowMs - visionLossSinceMs[body] <
+            static_cast<uint64_t>(
+                configVisionLossToleranceSpin->value()) &&
+        vision.valid &&
+        vision.capture_timestamp_ms >
+            visionLossSinceMs[body] &&
+        real.realAnticipationLastCaptureMs ==
+            vision.capture_timestamp_ms &&
+        real.realAnticipationResult.valid)
+    {
+        const uint64_t elapsed =
+            nowMs - visionLossSinceMs[body];
+
+        visionLossSinceMs[body] = 0;
+        spatialGapSinceMs[body] = 0;
+
+        qInfo()
+            << "[V5 VISION] RECUPERADA"
+            << "Cuerpo:" << body + 1
+            << "Tiempo:" << elapsed;
+    }
+
 
     qInfo() << "[ANTICIPACION REAL]"
             << "Cuerpo:" << body + 1
@@ -14698,6 +15095,11 @@ bool MainWindow::getValidatedV5Target(
 
     const auto& real = realAnticipationBodies[body];
 
+    // No entregar consignas durante una perdida de vision.
+    if (visionLossSinceMs[body] != 0)
+        return false;
+
+
     if (
         !state ||
         !stm32Worker ||
@@ -14706,8 +15108,7 @@ bool MainWindow::getValidatedV5Target(
         !visionHeightSource ||
         !visionHeightSource->isRunning() ||
         !real.realAnticipationInitialized ||
-        !real.realAnticipationResult.valid ||
-        real.realAnticipationResult.insufficient_anticipation)
+        !real.realAnticipationResult.valid)
     {
         return false;
     }
@@ -17817,6 +18218,15 @@ void MainWindow::saveConfiguration()
     );
 
     settings.setValue(
+        "vision_loss_tolerance_enabled",
+        configVisionLossToleranceCheck->isChecked());
+
+    settings.setValue(
+        "vision_loss_tolerance_ms",
+        configVisionLossToleranceSpin->value());
+
+
+    settings.setValue(
         "temporal_filter_median_enabled",
         configFilter_median_enabled->isChecked());
 
@@ -18661,6 +19071,20 @@ void MainWindow::loadConfiguration()
             "vision_data_timeout_ms",
             500
         ).toInt();
+
+    configVisionLossToleranceCheck->setChecked(
+        settings.value(
+            "vision_loss_tolerance_enabled",
+            true).toBool());
+
+    configVisionLossToleranceSpin->setValue(
+        settings.value(
+            "vision_loss_tolerance_ms",
+            500).toInt());
+
+    configVisionLossToleranceSpin->setEnabled(
+        configVisionLossToleranceCheck->isChecked());
+
 
     loadingTemporalFilterConfig = true;
 

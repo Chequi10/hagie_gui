@@ -86,8 +86,7 @@ void HeightAnticipationController::addSample(
         return;
 
     if (!std::isfinite(travelDistanceMm) ||
-        travelDistanceMm < 0.0 ||
-        !valid)
+        travelDistanceMm < 0.0)
     {
         resetBody(body);
         return;
@@ -113,8 +112,17 @@ void HeightAnticipationController::addSample(
     HeightSample sample;
 
     sample.position_mm = positionMm;
-    sample.height_mm = heightMm;
-    sample.valid = true;
+    sample.height_mm = valid ? heightMm : 0;
+    sample.valid = valid;
+
+    // No conservar objetivos anticipados que atraviesen
+    // una posicion sin informacion valida.
+    if (!valid &&
+        activeTargets[body].valid &&
+        activeTargets[body].position_mm >= positionMm)
+    {
+        activeTargets[body] = ActiveTarget{};
+    }
 
     if (!history.empty() &&
         positionMm == history.back().position_mm)
@@ -217,8 +225,16 @@ HeightAnticipationController::calculate(
         if (sample.position_mm > travelDistanceMm)
             break;
 
-        if (sample.valid)
-            current = &sample;
+        current = &sample;
+    }
+
+    // No utilizar alturas anteriores dentro de un tramo
+    // sin mediciones. Invalidar tambien el objetivo retenido.
+    if (current && !current->valid)
+    {
+        active = ActiveTarget{};
+        result.spatial_gap = true;
+        return result;
     }
 
     // Referencia de corte para diagnostico.
@@ -249,8 +265,10 @@ HeightAnticipationController::calculate(
                 break;
             }
 
-            if (sample.valid)
-                future = &sample;
+            if (!sample.valid)
+                break;
+
+            future = &sample;
         }
 
         if (future->position_mm >
@@ -268,11 +286,13 @@ HeightAnticipationController::calculate(
     // Buscar subidas futuras que requieren anticipacion.
     for (const auto& sample : history)
     {
-        if (!sample.valid ||
-            sample.position_mm <= travelDistanceMm)
-        {
+        if (sample.position_mm <= travelDistanceMm)
             continue;
-        }
+
+        // No anticipar movimientos a traves de
+        // un tramo sin informacion valida.
+        if (!sample.valid)
+            break;
 
         if (active.valid &&
             sample.position_mm < active.position_mm)

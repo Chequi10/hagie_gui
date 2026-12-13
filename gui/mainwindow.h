@@ -826,6 +826,10 @@ private:
     QSpinBox *configVisionDataTimeoutSpin =
         nullptr;
 
+    QCheckBox *configVisionLossToleranceCheck = nullptr;
+    QSpinBox *configVisionLossToleranceSpin = nullptr;
+
+
     // Configuracion de anticipacion por cuerpo.
     QDoubleSpinBox *configAnticipationSpin[6][6] = {};
 
@@ -948,6 +952,18 @@ private:
         bool,
         HagieState::BODY_COUNT
     > testVisionAutoEnabled {};
+
+    // Instante de inicio de perdida de vision por cuerpo.
+    std::array<
+        uint64_t,
+        HagieState::BODY_COUNT
+    > visionLossSinceMs {};
+
+    std::array<
+        uint64_t,
+        HagieState::BODY_COUNT
+    > spatialGapSinceMs {};
+
 
     struct VisionHeightSample
         {

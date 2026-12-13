@@ -51,6 +51,9 @@ public:
 
         bool insufficient_anticipation = false;
 
+        // El cuerpo de corte atraviesa un tramo sin mediciones.
+        bool spatial_gap = false;
+
         bool valid = false;
     };
 
