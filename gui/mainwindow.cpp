@@ -5924,30 +5924,43 @@ QWidget *MainWindow::createTestsPage()
                 * La cámara está aproximadamente 300 mm
                 * por delante.
                 */
-                VisionHeightSample delayedSample =
-                    getDelayedVisionSample(
-                        body,
-                        nowMs
-                    );
+                uint16_t targetMm = 0;
+
+                const bool targetValid =
+                    getRealVisionControlTarget(
+                        body, targetMm);
 
 
-                /*
-                * Calcular objetivo usando la muestra retrasada.
-                */
-                HeightTargetController::TargetResult
-                    targetResult =
-                        heightTargetController
-                            ->calculateTarget(
-                                body,
-                                delayedSample.height_mm,
-                                delayedSample.valid
-                            );
-
-
-                if (!targetResult.valid)
+                if (!targetValid)
                 {
-                    testVisionAutoEnabled[body] =
-                        false;
+                    testAutoEnabled[body] = false;
+                    testVisionAutoEnabled[body] = false;
+
+                    stm32Worker->setValveCommand(
+                        static_cast<uint8_t>(body), 0);
+
+                    testModeLabels[body]->setText(
+                        "Modo: MANUAL - V5 NO DISPONIBLE");
+
+                    testModeLabels[body]->setStyleSheet(
+                        "font-weight: bold; color: orange;");
+
+                    testVisionAutoButtons[body]
+                        ->setStyleSheet("");
+
+                    testAutoButtons[body]
+                        ->setStyleSheet("");
+
+                    testManualButtons[body]->setStyleSheet(
+                        "font-weight: bold;"
+                        "background-color: lightgreen;");
+
+                    testDownButtons[body]->setEnabled(false);
+                    testUpButtons[body]->setEnabled(false);
+
+                    qWarning()
+                        << "[AUTO VISION V5] CANCELADO"
+                        << "Cuerpo:" << body + 1;
 
                     return;
                 }
@@ -5958,7 +5971,7 @@ QWidget *MainWindow::createTestsPage()
                 */
                 stm32Worker->setTargetHeight(
                     static_cast<uint8_t>(body),
-                    targetResult.target_mm
+                    targetMm
                 );
             }
         );
@@ -6458,38 +6471,46 @@ QWidget *MainWindow::createTestsPage()
                     * La cámara está aproximadamente 300 mm
                     * por delante del cuerpo.
                     */
-                    VisionHeightSample delayedSample =
-                        getDelayedVisionSample(
-                            body,
-                            nowMs
-                        );
+                    uint16_t targetMm = 0;
+
+                const bool targetValid =
+                    getRealVisionControlTarget(
+                        body, targetMm);
 
 
-                    /*
-                    * Calcular objetivo usando la muestra retrasada.
-                    */
-                    HeightTargetController::TargetResult
-                        targetResult =
-                            heightTargetController
-                                ->calculateTarget(
-                                    body,
-                                    delayedSample.height_mm,
-                                    delayedSample.valid
-                                );
+                    if (!targetValid)
+                {
+                    testAutoEnabled[body] = false;
+                    testVisionAutoEnabled[body] = false;
 
+                    stm32Worker->setValveCommand(
+                        static_cast<uint8_t>(body), 0);
 
-                    if (!targetResult.valid)
-                    {
-                        testVisionAutoEnabled[body] =
-                            false;
+                    testModeLabels[body]->setText(
+                        "Modo: MANUAL - V5 NO DISPONIBLE");
 
-                        stm32Worker->setValveCommand(
-                            static_cast<uint8_t>(body),
-                            0
-                        );
+                    testModeLabels[body]->setStyleSheet(
+                        "font-weight: bold; color: orange;");
 
-                        continue;
-                    }
+                    testVisionAutoButtons[body]
+                        ->setStyleSheet("");
+
+                    testAutoButtons[body]
+                        ->setStyleSheet("");
+
+                    testManualButtons[body]->setStyleSheet(
+                        "font-weight: bold;"
+                        "background-color: lightgreen;");
+
+                    testDownButtons[body]->setEnabled(false);
+                    testUpButtons[body]->setEnabled(false);
+
+                    qWarning()
+                        << "[AUTO VISION V5] CANCELADO"
+                        << "Cuerpo:" << body + 1;
+
+                    continue;
+                }
 
 
                     /*
@@ -6497,7 +6518,7 @@ QWidget *MainWindow::createTestsPage()
                     */
                     stm32Worker->setTargetHeight(
                         static_cast<uint8_t>(body),
-                        targetResult.target_mm
+                        targetMm
                     );
                 }
             }
@@ -14255,6 +14276,7 @@ void MainWindow::updateRealAnticipation()
         realAnticipationEncoderVelocity = 0.0;
 
         realAnticipationResult = {};
+        realAnticipationResultTimestampMs = 0;
     };
 
     // Exclusivamente camaras 3D reales.
@@ -14600,6 +14622,9 @@ void MainWindow::updateRealAnticipation()
             realAnticipationEncoderMm,
             realAnticipationEncoderVelocity);
 
+    realAnticipationResultTimestampMs =
+        realAnticipationResult.valid ? nowMs : 0;
+
     qInfo() << "[ANTICIPACION REAL]"
             << "Cuerpo:" << body + 1
             << "Velocidad:" << speedKmh
@@ -14627,6 +14652,105 @@ void MainWindow::updateRealAnticipation()
     // IMPORTANTE:
     // Funcion exclusivamente de diagnostico.
     // No enviar consignas al STM32.
+}
+
+
+bool MainWindow::getValidatedV5Target(
+    std::size_t body,
+    uint16_t& targetMm) const
+{
+    targetMm = 0;
+
+    // Primera etapa: exclusivamente cuerpo 6.
+    if (body != 5 ||
+        !state ||
+        !stm32Worker ||
+        !configVisionSourceCombo ||
+        configVisionSourceCombo->currentIndex() != 2 ||
+        !visionHeightSource ||
+        !visionHeightSource->isRunning() ||
+        !realAnticipationInitialized ||
+        !realAnticipationResult.valid ||
+        realAnticipationResult.insufficient_anticipation)
+    {
+        return false;
+    }
+
+    const auto system = state->getSystemState();
+    const auto encoder = state->getBodyState(body);
+    const auto& cal = bodyCalibration[body];
+
+    if (!system.stm32_connected ||
+        !system.vision_running ||
+        system.system_faults != 0 ||
+        encoder.faults != 0 ||
+        !encoder.encoder_referenced ||
+        !cal.referenced ||
+        !cal.calibrated)
+    {
+        return false;
+    }
+
+    const uint64_t nowMs = static_cast<uint64_t>(
+        std::chrono::duration_cast<
+            std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()
+                    .time_since_epoch()).count());
+
+    const auto fresh = [nowMs](
+        uint64_t timestamp,
+        uint64_t timeout)
+    {
+        return timestamp != 0 &&
+               nowMs >= timestamp &&
+               nowMs - timestamp <= timeout;
+    };
+
+    if (!fresh(realAnticipationResultTimestampMs, 200) ||
+        !fresh(realAnticipationLastCaptureMs, 500) ||
+        !fresh(encoder.encoder_timestamp_ms, 500))
+    {
+        return false;
+    }
+
+    const int minimum = cal.realMinimumHeightMm;
+    const int maximum = cal.realMaximumHeightMm;
+
+    if (minimum < 0 ||
+        maximum <= minimum ||
+        maximum > 32767 ||
+        encoder.height_mm < minimum ||
+        encoder.height_mm > maximum)
+    {
+        return false;
+    }
+
+    const double requested =
+        realAnticipationResult.target_mm;
+
+    if (!std::isfinite(requested) ||
+        requested < minimum ||
+        requested > maximum)
+    {
+        return false;
+    }
+
+    targetMm = static_cast<uint16_t>(
+        std::lround(requested));
+
+    return true;
+}
+
+bool MainWindow::getRealVisionControlTarget(
+    std::size_t body,
+    uint16_t& targetMm) const
+{
+    targetMm = 0;
+
+    if (!V5_REAL_OUTPUT_ENABLED)
+        return false;
+
+    return getValidatedV5Target(body, targetMm);
 }
 
 void MainWindow::updateDashboard()

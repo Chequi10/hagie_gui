@@ -276,14 +276,84 @@ void STM32Worker::notifyConnectionState(
 void STM32Worker::enqueueCommand(
     const Command& command)
 {
-    std::lock_guard<std::mutex> lock(
-        txMutex
-    );
+    std::lock_guard<std::mutex> lock(txMutex);
 
+    const auto isMotion = [](const Command& c)
+    {
+        return c.type == CommandType::SET_TARGET_HEIGHT ||
+               c.type == CommandType::SET_VALVE_COMMAND;
+    };
 
-    txQueue.push_back(
-        command
-    );
+    // PARADA TOTAL: eliminar movimientos pendientes.
+    if (command.type == CommandType::STOP_ALL_VALVES)
+    {
+        for (auto it = txQueue.begin();
+             it != txQueue.end();)
+        {
+            if (isMotion(*it) ||
+                it->type == CommandType::STOP_ALL_VALVES)
+            {
+                it = txQueue.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        txQueue.push_front(command);
+        return;
+    }
+
+    // PARADA INDIVIDUAL.
+    if (command.type == CommandType::SET_VALVE_COMMAND &&
+        command.value == 0)
+    {
+        for (auto it = txQueue.begin();
+             it != txQueue.end();)
+        {
+            if (isMotion(*it) &&
+                it->body == command.body)
+            {
+                it = txQueue.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+
+        // Mantener prioridad de una parada total pendiente.
+        auto position = txQueue.begin();
+
+        while (position != txQueue.end() &&
+               position->type == CommandType::STOP_ALL_VALVES)
+        {
+            ++position;
+        }
+
+        txQueue.insert(position, command);
+        return;
+    }
+
+    // Evitar acumulacion de consignas consecutivas.
+    if (command.type == CommandType::SET_TARGET_HEIGHT)
+    {
+        for (auto it = txQueue.rbegin();
+             it != txQueue.rend(); ++it)
+        {
+            if (it->type != CommandType::SET_TARGET_HEIGHT)
+                break;
+
+            if (it->body == command.body)
+            {
+                *it = command;
+                return;
+            }
+        }
+    }
+
+    txQueue.push_back(command);
 }
 
 
@@ -297,6 +367,9 @@ void STM32Worker::processTxQueue()
 
     while (true)
     {
+        std::lock_guard<std::mutex> motionLock(
+            motionMutex);
+
         Command command;
 
 
@@ -320,8 +393,7 @@ void STM32Worker::processTxQueue()
         }
 
 
-        std::lock_guard<std::mutex> motionLock(
-            motionMutex);
+
 
         if (playbackInterlocked.load() &&
             (command.type == CommandType::SET_TARGET_HEIGHT ||
@@ -681,6 +753,9 @@ void STM32Worker::setPlaybackInterlock(bool enabled)
 
 void STM32Worker::stopAllValves()
 {
+    std::lock_guard<std::mutex> motionLock(
+        motionMutex);
+
     if (!running)
     {
         return;

@@ -1125,6 +1125,18 @@ private:
 
     void updateRealAnticipation();
 
+    static constexpr bool V5_REAL_OUTPUT_ENABLED = false;
+
+    uint64_t realAnticipationResultTimestampMs = 0;
+
+    bool getValidatedV5Target(
+        std::size_t body,
+        uint16_t& targetMm) const;
+
+    bool getRealVisionControlTarget(
+        std::size_t body,
+        uint16_t& targetMm) const;
+
     void updateDashboard();
 
     void updateSystemStatus();
