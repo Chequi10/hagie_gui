@@ -14568,11 +14568,10 @@ void MainWindow::updateRealAnticipationBody(
         history.pop_front();
     }
 
-    // Estimar la distancia actual entre mensajes del sensor.
+    // Utilizar la distancia acumulada sin extrapolacion.
+    // Evita retrocesos artificiales al recibir nuevos pulsos.
     const double currentDistanceMm =
-        travel.distance_mm +
-        static_cast<double>(nowMs - travelTimestampMs)
-            * speedKmh / 3.6;
+        travel.distance_mm;
 
     // Incorporar solamente capturas nuevas.
     if (vision.capture_timestamp_ms !=
