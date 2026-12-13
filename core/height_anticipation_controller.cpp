@@ -221,6 +221,13 @@ HeightAnticipationController::calculate(
             current = &sample;
     }
 
+    // Referencia de corte para diagnostico.
+    if (current)
+    {
+        result.crop_at_cut_mm = current->height_mm;
+        result.crop_at_cut_valid = true;
+    }
+
     const HeightSample* selected = current;
 
     // Compensacion del retardo de bajada.

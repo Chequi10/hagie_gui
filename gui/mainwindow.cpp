@@ -15277,7 +15277,27 @@ void MainWindow::updateDashboard()
                 sample.current_valid = currentValid;
 
                 // Pendiente: referencia estimada en el corte.
-                sample.crop_valid = false;
+                sample.crop_mm =
+                    real.realAnticipationResult.crop_at_cut_mm;
+
+                sample.crop_valid =
+                    real.realAnticipationInitialized &&
+                    real.realAnticipationResult.crop_at_cut_valid &&
+                    real.realAnticipationResultTimestampMs != 0 &&
+                    trendNowMs >=
+                        real.realAnticipationResultTimestampMs &&
+                    trendNowMs -
+                        real.realAnticipationResultTimestampMs <= 200 &&
+                    real.realAnticipationLastCaptureMs != 0 &&
+                    trendNowMs >=
+                        real.realAnticipationLastCaptureMs &&
+                    trendNowMs -
+                        real.realAnticipationLastCaptureMs <= 500;
+
+                sample.error_mm =
+                    sample.crop_valid && sample.encoder_valid
+                        ? sample.encoder_mm - sample.crop_mm
+                        : 0.0;
 
                 heightTrendWidget->addAnticipationSample(sample);
             }

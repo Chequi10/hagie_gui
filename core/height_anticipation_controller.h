@@ -46,6 +46,9 @@ public:
 
         double anticipation_distance_mm = 0.0;
 
+        uint16_t crop_at_cut_mm = 0;
+        bool crop_at_cut_valid = false;
+
         bool insufficient_anticipation = false;
 
         bool valid = false;
