@@ -2326,7 +2326,9 @@ QWidget *MainWindow::createDashboardPage()
         "Vision filtrada",
         "Cultivo en corte",
         "Objetivo V5",
-        "Encoder virtual"
+        "Encoder",
+        "SUBIR (mA)",
+        "BAJAR (mA)"
     };
 
     const char *curveColors[] = {
@@ -2334,10 +2336,12 @@ QWidget *MainWindow::createDashboardPage()
         "#dc2828",
         "#009b46",
         "#00aac8",
-        "#1e5adc"
+        "#1e5adc",
+        "#009b46",
+        "#e68714"
     };
 
-    for (int curve = 0; curve < 5; ++curve)
+    for (int curve = 0; curve < 7; ++curve)
     {
         QCheckBox *check =
             new QCheckBox(curveNames[curve]);
@@ -12694,7 +12698,7 @@ QWidget *MainWindow::createConfigurationPage()
     anticipationLayout->addWidget(anticipationTitle);
 
     anticipationLayout->addWidget(new QLabel(
-        "Configuración experimental - simulación SVO2"));
+        "Configuración de anticipación - REAL y SVO2"));
 
     QComboBox *anticipationBodyCombo = new QComboBox();
 
@@ -13901,8 +13905,12 @@ void MainWindow::updateAnticipationPreview()
         anticipationCommands.clear();
         anticipationCropHistory.clear();
 
-        if (heightTrendWidget)
+        if (heightTrendWidget &&
+            configVisionSourceCombo &&
+            configVisionSourceCombo->currentIndex() == 3)
+        {
             heightTrendWidget->clearAnticipation();
+        }
 
         anticipationCropAtCutMm = 0.0;
         anticipationTrackingErrorMm = 0.0;
@@ -13922,8 +13930,13 @@ void MainWindow::updateAnticipationPreview()
         configVisionSourceCombo != nullptr &&
         configVisionSourceCombo->currentIndex() == 3;
 
+    const bool realMode =
+        configVisionSourceCombo != nullptr &&
+        configVisionSourceCombo->currentIndex() == 2;
+
     if (heightTrendWidget)
-        heightTrendWidget->setAnticipationMode(svoMode);
+        heightTrendWidget->setAnticipationMode(
+            svoMode || realMode, realMode);
 
     if (!svoMode ||
         !svoPlaybackControl ||
@@ -15218,6 +15231,56 @@ void MainWindow::updateDashboard()
                 systemState.stm32_connected &&
                 bodyState.encoder_referenced &&
                 bodyCalibration[body].calibrated;
+
+            if (configVisionSourceCombo &&
+                configVisionSourceCombo->currentIndex() == 2)
+            {
+                const auto& real =
+                    realAnticipationBodies[body];
+
+                HeightTrendWidget::AnticipationSample sample;
+
+                sample.body = static_cast<int>(body);
+                sample.time_ms = static_cast<qint64>(trendNowMs);
+
+                sample.p95_mm = d.p95_mm;
+                sample.p95_valid = p95Valid;
+
+                sample.vision_mm = d.height_mm;
+                sample.vision_valid =
+                    d.valid && fresh &&
+                    !d.playback_frame_valid;
+
+                sample.encoder_mm = bodyState.height_mm;
+
+                sample.encoder_valid =
+                    encoderValid &&
+                    bodyState.encoder_timestamp_ms != 0 &&
+                    trendNowMs >= bodyState.encoder_timestamp_ms &&
+                    trendNowMs -
+                        bodyState.encoder_timestamp_ms <= 500;
+
+                sample.target_mm =
+                    real.realAnticipationResult.target_mm;
+
+                sample.target_valid =
+                    real.realAnticipationInitialized &&
+                    real.realAnticipationResult.valid &&
+                    real.realAnticipationResultTimestampMs != 0 &&
+                    trendNowMs >=
+                        real.realAnticipationResultTimestampMs &&
+                    trendNowMs -
+                        real.realAnticipationResultTimestampMs <= 200;
+
+                sample.current_up_ma = currentUp;
+                sample.current_down_ma = currentDown;
+                sample.current_valid = currentValid;
+
+                // Pendiente: referencia estimada en el corte.
+                sample.crop_valid = false;
+
+                heightTrendWidget->addAnticipationSample(sample);
+            }
 
             heightTrendWidget->addSample(
                 static_cast<int>(body),

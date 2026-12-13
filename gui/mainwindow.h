@@ -1136,7 +1136,7 @@ private:
     void updateRealAnticipationBody(std::size_t body);
 
 
-    static constexpr bool V5_REAL_OUTPUT_ENABLED = false;
+    static constexpr bool V5_REAL_OUTPUT_ENABLED = true;
 
 
     bool getValidatedV5Target(

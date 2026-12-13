@@ -28,6 +28,8 @@ public:
 
     struct AnticipationSample
     {
+        int body = 5;
+
         qint64 time_ms = 0;
 
         double p95_mm = 0.0;
@@ -40,6 +42,14 @@ public:
         bool p95_valid = false;
         bool crop_valid = false;
         bool target_valid = false;
+
+        bool vision_valid = true;
+        bool encoder_valid = true;
+
+        double current_up_ma = 0.0;
+        double current_down_ma = 0.0;
+
+        bool current_valid = false;
     };
 
     void addAnticipationSample(
@@ -47,7 +57,7 @@ public:
 
     void clearAnticipation();
 
-    void setAnticipationMode(bool enabled);
+    void setAnticipationMode(bool enabled, bool realMode = false);
 
     void setAnticipationCurveVisible(
         int curve, bool visible);
@@ -95,12 +105,13 @@ private:
     QVector<Sample> samples[BODY_COUNT];
 
     QVector<AnticipationSample>
-        anticipationSamples;
+        anticipationSamples[BODY_COUNT];
 
     bool anticipationMode = false;
+    bool anticipationRealMode = false;
 
-    bool anticipationCurveVisible[5] = {
-        true, true, true, true, true
+    bool anticipationCurveVisible[7] = {
+        true, true, true, true, true, true, true
     };
 
     void paintAnticipation(QPainter &painter);

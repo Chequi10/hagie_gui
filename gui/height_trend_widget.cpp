@@ -162,7 +162,7 @@ void HeightTrendWidget::paintEvent(
     );
 
 
-    if (anticipationMode && selectedBody == 5)
+    if (anticipationMode && (anticipationRealMode || selectedBody == 5))
     {
         paintAnticipation(painter);
         return;
@@ -750,61 +750,72 @@ if (autoScale)
     );
 }
 
-void HeightTrendWidget::setAnticipationMode(bool enabled)
+void HeightTrendWidget::setAnticipationMode(bool enabled, bool realMode)
 {
-    if (anticipationMode == enabled)
+    if (anticipationMode == enabled &&
+        anticipationRealMode == realMode)
         return;
 
     anticipationMode = enabled;
+    anticipationRealMode = realMode;
     clearAnticipation();
 }
 
 void HeightTrendWidget::clearAnticipation()
 {
-    anticipationSamples.clear();
+    for (auto& history : anticipationSamples)
+        history.clear();
+
     update();
 }
 
 void HeightTrendWidget::addAnticipationSample(
     const AnticipationSample &sample)
 {
-    if (!anticipationSamples.isEmpty() &&
+    if (sample.body < 0 || sample.body >= BODY_COUNT)
+        return;
+
+    auto& history = anticipationSamples[sample.body];
+
+    if (!history.isEmpty() &&
         sample.time_ms <
-            anticipationSamples.back().time_ms)
+            history.back().time_ms)
     {
-        anticipationSamples.clear();
+        history.clear();
     }
 
-    if (!anticipationSamples.isEmpty() &&
+    if (!history.isEmpty() &&
         sample.time_ms ==
-            anticipationSamples.back().time_ms)
+            history.back().time_ms)
     {
-        anticipationSamples.back() = sample;
+        history.back() = sample;
     }
     else
     {
-        anticipationSamples.push_back(sample);
+        history.push_back(sample);
     }
 
     const qint64 oldest =
         sample.time_ms - 1800000;
 
-    while (!anticipationSamples.isEmpty() &&
-           anticipationSamples.front().time_ms < oldest)
+    while (!history.isEmpty() &&
+           history.front().time_ms < oldest)
     {
-        anticipationSamples.removeFirst();
+        history.removeFirst();
     }
 
-    if (selectedBody == 5)
+    if (selectedBody == sample.body)
         update();
 }
 
 void HeightTrendWidget::paintAnticipation(
     QPainter &painter)
 {
+    const auto& history = anticipationSamples[selectedBody];
+
     const QRect graph(
         85, 80,
-        width() - 110,
+        width() - (anticipationRealMode ? 170 : 110),
         height() - 185);
 
     if (graph.width() <= 0 ||
@@ -816,7 +827,9 @@ void HeightTrendWidget::paintAnticipation(
     painter.drawText(
         QRect(0, 0, width(), 24),
         Qt::AlignCenter,
-        "ANTICIPACION 3D - CUERPO 6 (SVO2)");
+        QString("ANTICIPACION 3D - CUERPO %1 (%2)")
+            .arg(selectedBody + 1)
+            .arg(anticipationRealMode ? "REAL" : "SVO2"));
 
     struct Curve
     {
@@ -824,6 +837,7 @@ void HeightTrendWidget::paintAnticipation(
         bool AnticipationSample::*valid;
         QColor color;
         const char *name;
+        bool current = false;
     };
 
     const Curve curves[] = {
@@ -832,7 +846,7 @@ void HeightTrendWidget::paintAnticipation(
          QColor(220, 0, 220), "P95 bruto"},
 
         {&AnticipationSample::vision_mm,
-         nullptr,
+         &AnticipationSample::vision_valid,
          QColor(220, 40, 40), "Vision filtrada"},
 
         {&AnticipationSample::crop_mm,
@@ -844,8 +858,16 @@ void HeightTrendWidget::paintAnticipation(
          QColor(0, 170, 200), "Objetivo V5"},
 
         {&AnticipationSample::encoder_mm,
-         nullptr,
-         QColor(30, 90, 220), "Encoder virtual"}
+         &AnticipationSample::encoder_valid,
+         QColor(30, 90, 220), anticipationRealMode ? "Encoder fisico" : "Encoder virtual"},
+
+        {&AnticipationSample::current_up_ma,
+         &AnticipationSample::current_valid,
+         QColor(0, 155, 70), "SUBIR (mA)", true},
+
+        {&AnticipationSample::current_down_ma,
+         &AnticipationSample::current_valid,
+         QColor(230, 135, 20), "BAJAR (mA)", true}
     };
 
     int legendX = graph.left();
@@ -853,7 +875,8 @@ void HeightTrendWidget::paintAnticipation(
 
     for (const auto &curve : curves)
     {
-        if (!anticipationCurveVisible[&curve - curves])
+        if (!anticipationCurveVisible[&curve - curves] ||
+            (curve.current && !anticipationRealMode))
             continue;
 
         const QString name =
@@ -883,15 +906,15 @@ void HeightTrendWidget::paintAnticipation(
     painter.setPen(palette().text().color());
     painter.drawRect(graph);
 
-    if (anticipationSamples.isEmpty())
+    if (history.isEmpty())
     {
         painter.drawText(
             graph, Qt::AlignCenter,
-            "Esperando datos SVO2");
+            anticipationRealMode ? "Esperando datos reales" : "Esperando datos SVO2");
         return;
     }
 
-    const auto &last = anticipationSamples.back();
+    const auto &last = history.back();
 
     const qint64 now = last.time_ms;
 
@@ -911,18 +934,22 @@ void HeightTrendWidget::paintAnticipation(
         maxValue =
             std::numeric_limits<double>::lowest();
 
-        for (const auto &sample : anticipationSamples)
+        for (const auto &sample : history)
         {
             if (sample.time_ms < start)
                 continue;
 
             for (const auto &curve : curves)
             {
-                if (!anticipationCurveVisible[&curve - curves])
+                if (!anticipationCurveVisible[&curve - curves] ||
+            (curve.current && !anticipationRealMode))
                     continue;
 
                 if (curve.valid &&
                     !(sample.*(curve.valid)))
+                    continue;
+
+                if (curve.current)
                     continue;
 
                 const double value =
@@ -935,13 +962,8 @@ void HeightTrendWidget::paintAnticipation(
 
         if (minValue > maxValue)
         {
-            painter.setPen(palette().text().color());
-
-            painter.drawText(
-                graph, Qt::AlignCenter,
-                "Sin curvas visibles o datos validos");
-
-            return;
+            minValue = fixedMinMm;
+            maxValue = fixedMaxMm;
         }
 
         const double center =
@@ -995,18 +1017,52 @@ void HeightTrendWidget::paintAnticipation(
             QString::number(value, 'f', 0) + " mm");
     }
 
+    constexpr double CURRENT_MAX_MA = 3500.0;
+
+    const auto mapCurrentY = [&](double ma)
+    {
+        const double value =
+            std::max(0.0, std::min(CURRENT_MAX_MA, ma));
+
+        return graph.bottom() -
+            value / CURRENT_MAX_MA * graph.height();
+    };
+
+    if (anticipationRealMode &&
+        (anticipationCurveVisible[5] ||
+         anticipationCurveVisible[6]))
+    {
+        painter.setPen(palette().text().color());
+
+        for (int i = 0; i <= 5; ++i)
+        {
+            const double ma =
+                i * CURRENT_MAX_MA / 5.0;
+
+            const int y =
+                static_cast<int>(mapCurrentY(ma));
+
+            painter.drawText(
+                QRect(graph.right() + 5,
+                      y - 10, 75, 20),
+                Qt::AlignLeft | Qt::AlignVCenter,
+                QString::number(ma, 'f', 0) + " mA");
+        }
+    }
+
     painter.save();
     painter.setClipRect(graph);
 
     for (const auto &curve : curves)
     {
-        if (!anticipationCurveVisible[&curve - curves])
+        if (!anticipationCurveVisible[&curve - curves] ||
+            (curve.current && !anticipationRealMode))
             continue;
 
         QPainterPath path;
         bool started = false;
 
-        for (const auto &sample : anticipationSamples)
+        for (const auto &sample : history)
         {
             if (sample.time_ms < start)
                 continue;
@@ -1020,7 +1076,9 @@ void HeightTrendWidget::paintAnticipation(
 
             const QPointF point(
                 mapX(sample.time_ms),
-                mapY(sample.*(curve.value)));
+                curve.current
+                    ? mapCurrentY(sample.*(curve.value))
+                    : mapY(sample.*(curve.value)));
 
             if (!started)
             {
@@ -1033,7 +1091,10 @@ void HeightTrendWidget::paintAnticipation(
             }
         }
 
-        painter.setPen(QPen(curve.color, 2));
+        painter.setPen(QPen(
+            curve.color, 2,
+            curve.current ? Qt::DashLine : Qt::SolidLine));
+
         painter.drawPath(path);
     }
 
@@ -1061,10 +1122,11 @@ void HeightTrendWidget::paintAnticipation(
     double maxPositive = 0.0;
     double maxNegative = 0.0;
 
-    for (const auto &sample : anticipationSamples)
+    for (const auto &sample : history)
     {
         if (sample.time_ms < start ||
             !sample.crop_valid ||
+            !sample.encoder_valid ||
             !std::isfinite(sample.error_mm))
         {
             continue;
@@ -1091,6 +1153,7 @@ void HeightTrendWidget::paintAnticipation(
 
     const QString instant =
         last.crop_valid &&
+        last.encoder_valid &&
         std::isfinite(last.error_mm)
         ? formatMm(last.error_mm)
         : QString("-- mm");
@@ -1184,7 +1247,7 @@ void HeightTrendWidget::paintAnticipation(
 void HeightTrendWidget::setAnticipationCurveVisible(
     int curve, bool visible)
 {
-    if (curve < 0 || curve >= 5)
+    if (curve < 0 || curve >= 7)
         return;
 
     anticipationCurveVisible[curve] = visible;
