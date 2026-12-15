@@ -48,6 +48,7 @@ public:
         int height = 0;
 
         bool valid = false;
+        double horizontal_projection_sign = -1.0;
     };
 
     virtual bool getCameraIntrinsics(

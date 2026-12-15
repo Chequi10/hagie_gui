@@ -54,8 +54,8 @@ inline std::vector<QLineF> project(
     auto pixel = [&](const auto& p)
     {
         return QPointF(
-            (intrinsics.cx -
-             intrinsics.fx * p.x / p.y) * sx,
+            (intrinsics.cx +
+             intrinsics.horizontal_projection_sign * intrinsics.fx * p.x / p.y) * sx,
 
             (intrinsics.cy -
              intrinsics.fy * p.z / p.y) * sy

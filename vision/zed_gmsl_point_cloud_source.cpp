@@ -243,6 +243,7 @@ bool ZedGmslPointCloudSource::getCameraIntrinsics(
     CameraIntrinsics& intrinsics) const
 {
     intrinsics = CameraIntrinsics {};
+    intrinsics.horizontal_projection_sign = 1.0;
 
 #ifdef HAGIE_ENABLE_ZED_SDK
 
@@ -765,7 +766,7 @@ bool ZedGmslPointCloudSource::getPointCloud(
             * Hagie Z = vertical
             */
             convertedPoint.x =
-                point.y;
+                -point.y;
 
 
             convertedPoint.y =
