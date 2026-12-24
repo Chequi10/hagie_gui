@@ -6507,17 +6507,33 @@ QWidget *MainWindow::createTestsPage()
                             static_cast<uint64_t>(
                                 configVisionLossToleranceSpin->value());
 
-                        if (safeToWait && elapsed < tolerance)
+                        if (safeToWait &&
+                            (visionFresh || recentInvalidVision))
                         {
                             stm32Worker->setValveCommand(
                                 static_cast<uint8_t>(body), 0);
 
+                            const bool alerta = elapsed >= tolerance;
+
+                            if (alerta &&
+                                !testModeLabels[body]->text().startsWith(
+                                    "Modo: AUTO VISIÓN - ALERTA SIN ALTURA"))
+                            {
+                                qWarning()
+                                    << "[V5 VISION] PERDIDA PROLONGADA"
+                                    << "Cuerpo:" << body + 1;
+                            }
+
                             testModeLabels[body]->setText(
-                                QString("Modo: AUTO VISIÓN - ESPERANDO VISIÓN (%1 ms)")
+                                QString(alerta
+                                    ? "Modo: AUTO VISIÓN - ALERTA SIN ALTURA (%1 ms)"
+                                    : "Modo: AUTO VISIÓN - ESPERANDO VISIÓN (%1 ms)")
                                     .arg(static_cast<qulonglong>(elapsed)));
 
                             testModeLabels[body]->setStyleSheet(
-                                "font-weight: bold; color: orange;");
+                                alerta
+                                    ? "font-weight: bold; color: red;"
+                                    : "font-weight: bold; color: orange;");
 
                             continue;
                         }
@@ -6658,20 +6674,24 @@ QWidget *MainWindow::createTestsPage()
                             const uint64_t elapsed =
                                 nowMs - spatialGapSinceMs[body];
 
-                            if (elapsed < static_cast<uint64_t>(
-                                    configVisionLossToleranceSpin->value()))
-                            {
-                                stm32Worker->setValveCommand(
-                                    static_cast<uint8_t>(body), 0);
+                            const bool alerta =
+                                elapsed >= static_cast<uint64_t>(
+                                    configVisionLossToleranceSpin->value());
 
-                                testModeLabels[body]->setText(
-                                    "Modo: AUTO VISIÓN - ESPERA ESPACIAL");
+                            stm32Worker->setValveCommand(
+                                static_cast<uint8_t>(body), 0);
 
-                                testModeLabels[body]->setStyleSheet(
-                                    "font-weight: bold; color: orange;");
+                            testModeLabels[body]->setText(
+                                alerta
+                                    ? "Modo: AUTO VISIÓN - ALERTA ESPACIAL"
+                                    : "Modo: AUTO VISIÓN - ESPERA ESPACIAL");
 
-                                continue;
-                            }
+                            testModeLabels[body]->setStyleSheet(
+                                alerta
+                                    ? "font-weight: bold; color: red;"
+                                    : "font-weight: bold; color: orange;");
+
+                            continue;
                         }
 
                         // Si no cumple las condiciones,
@@ -9534,7 +9554,7 @@ QWidget *MainWindow::createConfigurationPage()
     );
 
     configVisionLossToleranceCheck =
-        new QCheckBox("Tolerancia a perdida momentanea de vision");
+        new QCheckBox("Esperar recuperacion de altura en AUTO VISION");
 
     configVisionLossToleranceCheck->setChecked(true);
 
@@ -9545,7 +9565,7 @@ QWidget *MainWindow::createConfigurationPage()
         new QHBoxLayout();
 
     visionLossToleranceLayout->addWidget(
-        new QLabel("Tiempo maximo de perdida (ms):"));
+        new QLabel("Tiempo para alerta por perdida de altura (ms):"));
 
     configVisionLossToleranceSpin = new QSpinBox();
 
@@ -14759,15 +14779,8 @@ void MainWindow::updateRealAnticipationBody(
                 << "Cuerpo:" << body + 1;
         }
 
-        const uint64_t toleranceMs =
-            static_cast<uint64_t>(
-                configVisionLossToleranceSpin->value());
-
-        if (nowMs - visionLossSinceMs[body] >= toleranceMs)
-        {
-            resetReal("TOLERANCIA VISION SUPERADA");
-            return;
-        }
+        // Mantener AUTO en espera.
+        // El tiempo configurado solo determina el aviso.
     }
 
     const auto config =
@@ -15050,9 +15063,6 @@ void MainWindow::updateRealAnticipationBody(
         configVisionLossToleranceCheck &&
         configVisionLossToleranceCheck->isChecked() &&
         configVisionLossToleranceSpin &&
-        nowMs - visionLossSinceMs[body] <
-            static_cast<uint64_t>(
-                configVisionLossToleranceSpin->value()) &&
         vision.valid &&
         vision.capture_timestamp_ms >
             visionLossSinceMs[body] &&
