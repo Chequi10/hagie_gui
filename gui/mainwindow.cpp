@@ -6457,6 +6457,17 @@ QWidget *MainWindow::createTestsPage()
                     const auto& cal = bodyCalibration[body];
 
                     const bool safeToWait =
+                        V5_REAL_OUTPUT_ENABLED &&
+                        stm32Worker &&
+                        configVisionSourceCombo &&
+                        configVisionSourceCombo->currentIndex() == 2 &&
+                        visionHeightSource &&
+                        visionHeightSource->isRunning() &&
+                        configBodyEnabledCheck[body] &&
+                        configBodyEnabledCheck[body]->isChecked() &&
+                        cal.realMinimumHeightMm >= 0 &&
+                        cal.realMaximumHeightMm > cal.realMinimumHeightMm &&
+                        cal.realMaximumHeightMm <= 32767 &&
                         system.stm32_connected &&
                         system.vision_running &&
                         system.system_faults == 0 &&
@@ -6515,19 +6526,29 @@ QWidget *MainWindow::createTestsPage()
 
                             const bool alerta = elapsed >= tolerance;
 
+                            const QString prefijoAlerta = visionFresh
+                                ? "Modo: AUTO VISIÓN - ALERTA V5"
+                                : "Modo: AUTO VISIÓN - ALERTA SIN ALTURA";
+
                             if (alerta &&
                                 !testModeLabels[body]->text().startsWith(
-                                    "Modo: AUTO VISIÓN - ALERTA SIN ALTURA"))
+                                    prefijoAlerta))
                             {
                                 qWarning()
-                                    << "[V5 VISION] PERDIDA PROLONGADA"
+                                    << (visionFresh
+                                        ? "[V5] ESPERA PROLONGADA"
+                                        : "[V5 VISION] PERDIDA PROLONGADA")
                                     << "Cuerpo:" << body + 1;
                             }
 
                             testModeLabels[body]->setText(
-                                QString(alerta
-                                    ? "Modo: AUTO VISIÓN - ALERTA SIN ALTURA (%1 ms)"
-                                    : "Modo: AUTO VISIÓN - ESPERANDO VISIÓN (%1 ms)")
+                                QString(visionFresh
+                                    ? (alerta
+                                        ? "Modo: AUTO VISIÓN - ALERTA V5 (%1 ms)"
+                                        : "Modo: AUTO VISIÓN - ESPERANDO V5 (%1 ms)")
+                                    : (alerta
+                                        ? "Modo: AUTO VISIÓN - ALERTA SIN ALTURA (%1 ms)"
+                                        : "Modo: AUTO VISIÓN - ESPERANDO VISIÓN (%1 ms)"))
                                     .arg(static_cast<qulonglong>(elapsed)));
 
                             testModeLabels[body]->setStyleSheet(
@@ -6715,6 +6736,28 @@ QWidget *MainWindow::createTestsPage()
 
                     if (!targetValid)
                 {
+                    // Mantener AUTO seleccionado mientras V5
+                    // recupera una consigna, si el sistema es seguro.
+                    if (safeToWait && visionFresh)
+                    {
+                        visionLossSinceMs[body] = nowMs;
+
+                        stm32Worker->setValveCommand(
+                            static_cast<uint8_t>(body), 0);
+
+                        testModeLabels[body]->setText(
+                            "Modo: AUTO VISIÓN - ESPERANDO V5");
+
+                        testModeLabels[body]->setStyleSheet(
+                            "font-weight: bold; color: orange;");
+
+                        qWarning()
+                            << "[V5] ESPERANDO CONSIGNA VALIDA"
+                            << "Cuerpo:" << body + 1;
+
+                        continue;
+                    }
+
                     testAutoEnabled[body] = false;
                     testVisionAutoEnabled[body] = false;
                     visionLossSinceMs[body] = 0;
@@ -9554,7 +9597,7 @@ QWidget *MainWindow::createConfigurationPage()
     );
 
     configVisionLossToleranceCheck =
-        new QCheckBox("Esperar recuperacion de altura en AUTO VISION");
+        new QCheckBox("Esperar recuperacion de altura o V5 en AUTO VISION");
 
     configVisionLossToleranceCheck->setChecked(true);
 
@@ -9565,7 +9608,7 @@ QWidget *MainWindow::createConfigurationPage()
         new QHBoxLayout();
 
     visionLossToleranceLayout->addWidget(
-        new QLabel("Tiempo para alerta por perdida de altura (ms):"));
+        new QLabel("Tiempo para alerta de espera (ms):"));
 
     configVisionLossToleranceSpin = new QSpinBox();
 
@@ -15068,7 +15111,12 @@ void MainWindow::updateRealAnticipationBody(
             visionLossSinceMs[body] &&
         real.realAnticipationLastCaptureMs ==
             vision.capture_timestamp_ms &&
-        real.realAnticipationResult.valid)
+        real.realAnticipationResult.valid &&
+        std::isfinite(real.realAnticipationResult.target_mm) &&
+        real.realAnticipationResult.target_mm >=
+            bodyCalibration[body].realMinimumHeightMm &&
+        real.realAnticipationResult.target_mm <=
+            bodyCalibration[body].realMaximumHeightMm)
     {
         const uint64_t elapsed =
             nowMs - visionLossSinceMs[body];
@@ -15124,7 +15172,7 @@ bool MainWindow::getValidatedV5Target(
 
     const auto& real = realAnticipationBodies[body];
 
-    // No entregar consignas durante una perdida de vision.
+    // No entregar consignas durante una espera de altura o V5.
     if (visionLossSinceMs[body] != 0)
         return false;
 
