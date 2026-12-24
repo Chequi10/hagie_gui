@@ -411,6 +411,11 @@ private:
     QLabel *communicationsAx020800CurrentStatusLabel = nullptr;
     QLabel *communicationsAx020800Current1Label = nullptr;
     QLabel *communicationsAx020800Current2Label = nullptr;
+    QLabel *communicationsAx020800CurrentStatusFF02Label = nullptr;
+    QLabel *communicationsAx020800Current3Label = nullptr;
+    QLabel *communicationsAx020800Current4Label = nullptr;
+    QLabel *communicationsAx020800Current5Label = nullptr;
+    QLabel *communicationsAx020800Current6Label = nullptr;
     QLabel *communicationsAx020800CurrentRxLabel = nullptr;
 
     QLabel *communicationsImuStatusLabel =

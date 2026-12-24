@@ -4879,20 +4879,39 @@ QWidget *MainWindow::createCommunicationsPage()
     canLayout->addWidget(communicationsAx020800ErrorsLabel);
 
     communicationsAx020800CurrentStatusLabel =
-        new QLabel("Telemetría de corriente: ---");
+        new QLabel("Telemetría FF01: ---");
+    canLayout->addWidget(communicationsAx020800CurrentStatusLabel);
+
+    communicationsAx020800CurrentStatusFF02Label =
+        new QLabel("Telemetría FF02: ---");
+    canLayout->addWidget(communicationsAx020800CurrentStatusFF02Label);
 
     communicationsAx020800Current1Label =
-        new QLabel("Corriente salida 1 (bruto): ---");
+        new QLabel("Cuerpo 4 - OUT1 SUBIR: ---");
+    canLayout->addWidget(communicationsAx020800Current1Label);
 
     communicationsAx020800Current2Label =
-        new QLabel("Corriente salida 2 (bruto): ---");
+        new QLabel("Cuerpo 4 - OUT2 BAJAR: ---");
+    canLayout->addWidget(communicationsAx020800Current2Label);
+
+    communicationsAx020800Current3Label =
+        new QLabel("Cuerpo 5 - OUT3 SUBIR: ---");
+    canLayout->addWidget(communicationsAx020800Current3Label);
+
+    communicationsAx020800Current4Label =
+        new QLabel("Cuerpo 5 - OUT4 BAJAR: ---");
+    canLayout->addWidget(communicationsAx020800Current4Label);
+
+    communicationsAx020800Current5Label =
+        new QLabel("Cuerpo 6 - OUT5 SUBIR: ---");
+    canLayout->addWidget(communicationsAx020800Current5Label);
+
+    communicationsAx020800Current6Label =
+        new QLabel("Cuerpo 6 - OUT6 BAJAR: ---");
+    canLayout->addWidget(communicationsAx020800Current6Label);
 
     communicationsAx020800CurrentRxLabel =
-        new QLabel("Mensajes de corriente RX: ---");
-
-    canLayout->addWidget(communicationsAx020800CurrentStatusLabel);
-    canLayout->addWidget(communicationsAx020800Current1Label);
-    canLayout->addWidget(communicationsAx020800Current2Label);
+        new QLabel("Mensajes FF01 RX: ---");
     canLayout->addWidget(communicationsAx020800CurrentRxLabel);
 
 
@@ -15586,13 +15605,13 @@ void MainWindow::updateDashboard()
                 {
                     currentUp = systemState.ax020800_current_3_raw;
                     currentDown = systemState.ax020800_current_4_raw;
-                    currentValid = systemState.ax020800_current_3to6_valid;
+                    currentValid = systemState.ax020800_current_3to4_valid;
                 }
                 else if (body == 5)
                 {
                     currentUp = systemState.ax020800_current_5_raw;
                     currentDown = systemState.ax020800_current_6_raw;
-                    currentValid = systemState.ax020800_current_3to6_valid;
+                    currentValid = systemState.ax020800_current_5to6_valid;
                 }
             }
 
@@ -16487,36 +16506,85 @@ void MainWindow::updateDashboard()
     if (communicationsAx020800CurrentStatusLabel != nullptr)
     {
         communicationsAx020800CurrentStatusLabel->setText(
-            system.ax020800_current_valid
-                ? "Telemetría de corriente: ACTIVA"
-                : "Telemetría de corriente: SIN SEÑAL"
+            system.stm32_connected && system.ax020800_current_valid
+                ? "Telemetría FF01: ACTIVA"
+                : "Telemetría FF01: SIN SEÑAL"
+        );
+    }
+
+    if (communicationsAx020800CurrentStatusFF02Label != nullptr)
+    {
+        communicationsAx020800CurrentStatusFF02Label->setText(
+            system.stm32_connected && system.ax020800_current_5to6_valid
+                ? "Telemetría FF02: ACTIVA"
+                : "Telemetría FF02: SIN SEÑAL"
         );
     }
 
     if (communicationsAx020800Current1Label != nullptr)
     {
         communicationsAx020800Current1Label->setText(
-            system.ax020800_current_valid
-                ? QString("Corriente salida 1 (bruto): %1")
+            system.stm32_connected && system.ax020800_current_valid
+                ? QString("Cuerpo 4 - OUT1 SUBIR: %1 (bruto)")
                     .arg(system.ax020800_current_1_raw)
-                : "Corriente salida 1 (bruto): ---"
+                : "Cuerpo 4 - OUT1 SUBIR: ---"
         );
     }
 
     if (communicationsAx020800Current2Label != nullptr)
     {
         communicationsAx020800Current2Label->setText(
-            system.ax020800_current_valid
-                ? QString("Corriente salida 2 (bruto): %1")
+            system.stm32_connected && system.ax020800_current_valid
+                ? QString("Cuerpo 4 - OUT2 BAJAR: %1 (bruto)")
                     .arg(system.ax020800_current_2_raw)
-                : "Corriente salida 2 (bruto): ---"
+                : "Cuerpo 4 - OUT2 BAJAR: ---"
+        );
+    }
+
+    if (communicationsAx020800Current3Label != nullptr)
+    {
+        communicationsAx020800Current3Label->setText(
+            system.stm32_connected && system.ax020800_current_3to4_valid
+                ? QString("Cuerpo 5 - OUT3 SUBIR: %1 (bruto)")
+                    .arg(system.ax020800_current_3_raw)
+                : "Cuerpo 5 - OUT3 SUBIR: ---"
+        );
+    }
+
+    if (communicationsAx020800Current4Label != nullptr)
+    {
+        communicationsAx020800Current4Label->setText(
+            system.stm32_connected && system.ax020800_current_3to4_valid
+                ? QString("Cuerpo 5 - OUT4 BAJAR: %1 (bruto)")
+                    .arg(system.ax020800_current_4_raw)
+                : "Cuerpo 5 - OUT4 BAJAR: ---"
+        );
+    }
+
+    if (communicationsAx020800Current5Label != nullptr)
+    {
+        communicationsAx020800Current5Label->setText(
+            system.stm32_connected && system.ax020800_current_5to6_valid
+                ? QString("Cuerpo 6 - OUT5 SUBIR: %1 (bruto)")
+                    .arg(system.ax020800_current_5_raw)
+                : "Cuerpo 6 - OUT5 SUBIR: ---"
+        );
+    }
+
+    if (communicationsAx020800Current6Label != nullptr)
+    {
+        communicationsAx020800Current6Label->setText(
+            system.stm32_connected && system.ax020800_current_5to6_valid
+                ? QString("Cuerpo 6 - OUT6 BAJAR: %1 (bruto)")
+                    .arg(system.ax020800_current_6_raw)
+                : "Cuerpo 6 - OUT6 BAJAR: ---"
         );
     }
 
     if (communicationsAx020800CurrentRxLabel != nullptr)
     {
         communicationsAx020800CurrentRxLabel->setText(
-            QString("Mensajes de corriente RX: %1")
+            QString("Mensajes FF01 RX: %1")
                 .arg(system.ax020800_current_rx_count)
         );
     }

@@ -520,14 +520,14 @@ void stm32canbus_serialif::handle_packet(
 
         case 'G':
         {
-            if (n != 47 && n != 60 && n != 69 && n != 77)
+            if (n != 47 && n != 60 && n != 69 && n != 77 && n != 78)
             {
                 return;
             }
 
             diagnostic_state state;
 
-            if (n == 60 || n == 69 || n == 77)
+            if (n == 60 || n == 69 || n == 77 || n == 78)
             {
                 state.ax020800_connected = payload[47] != 0;
 
@@ -545,7 +545,7 @@ void stm32canbus_serialif::handle_packet(
                 state.ax020800_tx_errors = read32(56);
             }
 
-            if (n == 69 || n == 77)
+            if (n == 69 || n == 77 || n == 78)
             {
                 state.ax020800_current_valid =
                     payload[60] != 0;
@@ -564,10 +564,15 @@ void stm32canbus_serialif::handle_packet(
                     (static_cast<uint32_t>(payload[67]) << 8) |
                      static_cast<uint32_t>(payload[68]);
 
-            if (n == 77)
+            if (n == 77 || n == 78)
             {
-                state.ax020800_current_3to6_valid =
+                state.ax020800_current_3to4_valid =
                     state.ax020800_current_valid;
+
+                state.ax020800_current_5to6_valid =
+                    (n == 78)
+                    ? (payload[77] != 0)
+                    : state.ax020800_current_valid;
 
                 auto read16 = [&](int index) -> uint16_t
                 {

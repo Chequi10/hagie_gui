@@ -2074,8 +2074,11 @@ void STM32Worker::configureCallbacks()
             system.ax020800_current_valid =
                 diagnostic.ax020800_current_valid;
 
-            system.ax020800_current_3to6_valid =
-                diagnostic.ax020800_current_3to6_valid;
+            system.ax020800_current_3to4_valid =
+                diagnostic.ax020800_current_3to4_valid;
+
+            system.ax020800_current_5to6_valid =
+                diagnostic.ax020800_current_5to6_valid;
 
             system.ax020800_current_1_raw =
                 diagnostic.ax020800_current_1_raw;

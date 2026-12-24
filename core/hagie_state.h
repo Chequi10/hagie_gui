@@ -163,7 +163,8 @@ public:
         uint32_t ax020800_tx_errors = 0;
 
         bool ax020800_current_valid = false;
-        bool ax020800_current_3to6_valid = false;
+        bool ax020800_current_3to4_valid = false;
+        bool ax020800_current_5to6_valid = false;
         uint16_t ax020800_current_1_raw = 0;
         uint16_t ax020800_current_2_raw = 0;
         uint16_t ax020800_current_3_raw = 0;
