@@ -168,6 +168,8 @@ void HeightTrendWidget::paintEvent(
         return;
     }
 
+    publishTrackingStatistics({"-- mm", "-- mm", "-- mm", "-- mm", "-- mm", "-- %"});
+
     const int leftMargin   = 85;
     const int rightMargin  = 85;
     const int topMargin = 55;
@@ -813,10 +815,10 @@ void HeightTrendWidget::paintAnticipation(
 {
     const auto& history = anticipationSamples[selectedBody];
 
-    const QRect graph(
-        85, 80,
+    QRect graph(
+        85, 30,
         width() - (anticipationRealMode ? 170 : 110),
-        height() - 185);
+        height() - 60);
 
     if (graph.width() <= 0 ||
         graph.height() <= 0)
@@ -870,44 +872,12 @@ void HeightTrendWidget::paintAnticipation(
          QColor(230, 135, 20), "BAJAR (mA)", true}
     };
 
-    int legendX = graph.left();
-    int legendY = 40;
-
-    for (const auto &curve : curves)
-    {
-        if (!anticipationCurveVisible[&curve - curves] ||
-            (curve.current && !anticipationRealMode))
-            continue;
-
-        const QString name =
-            QString::fromLatin1(curve.name);
-
-        const int itemWidth =
-            painter.fontMetrics().horizontalAdvance(name)
-            + 35;
-
-        if (legendX + itemWidth > graph.right())
-        {
-            legendX = graph.left();
-            legendY += 20;
-        }
-
-        painter.setPen(QPen(curve.color, 2));
-        painter.drawLine(
-            legendX, legendY - 4,
-            legendX + 16, legendY - 4);
-
-        painter.drawText(
-            legendX + 21, legendY, name);
-
-        legendX += itemWidth;
-    }
-
     painter.setPen(palette().text().color());
     painter.drawRect(graph);
 
     if (history.isEmpty())
     {
+        publishTrackingStatistics({"-- mm", "-- mm", "-- mm", "-- mm", "-- mm", "-- %"});
         painter.drawText(
             graph, Qt::AlignCenter,
             anticipationRealMode ? "Esperando datos reales" : "Esperando datos SVO2");
@@ -1185,62 +1155,14 @@ void HeightTrendWidget::paintAnticipation(
             'f', 1) + " %"
         : QString("-- %");
 
-    const QString labels[] = {
-        "Error instantaneo",
-        "Error medio absoluto",
-        "Error RMS",
-        "Maximo positivo",
-        "Maximo negativo",
-        "Dentro de +/-10 mm"
-    };
-
-    const QString values[] = {
+    publishTrackingStatistics({
         instant,
         mae,
         rms,
         positive,
         negative,
         tolerance
-    };
-
-    const int panelTop = graph.bottom() + 30;
-    const int cellWidth = graph.width() / 3;
-
-    painter.save();
-
-    const QFont normalFont = painter.font();
-
-    QFont valueFont = normalFont;
-    valueFont.setBold(true);
-
-    for (int i = 0; i < 6; ++i)
-    {
-        const int column = i % 3;
-        const int row = i / 3;
-
-        const int x =
-            graph.left() + column * cellWidth;
-
-        const int y =
-            panelTop + row * 40;
-
-        painter.setFont(normalFont);
-        painter.setPen(palette().text().color());
-
-        painter.drawText(
-            QRect(x, y, cellWidth, 18),
-            Qt::AlignCenter,
-            labels[i]);
-
-        painter.setFont(valueFont);
-
-        painter.drawText(
-            QRect(x, y + 18, cellWidth, 20),
-            Qt::AlignCenter,
-            values[i]);
-    }
-
-    painter.restore();
+    });
 }
 
 
@@ -1253,4 +1175,14 @@ void HeightTrendWidget::setAnticipationCurveVisible(
     anticipationCurveVisible[curve] = visible;
 
     update();
+}
+
+void HeightTrendWidget::publishTrackingStatistics(
+    const QStringList &values)
+{
+    if (lastTrackingStatistics == values)
+        return;
+
+    lastTrackingStatistics = values;
+    emit trackingStatisticsChanged(values);
 }

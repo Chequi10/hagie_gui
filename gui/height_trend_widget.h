@@ -3,6 +3,7 @@
 #include <QWidget>
 #include <QVector>
 #include <QElapsedTimer>
+#include <QStringList>
 
 class QPainter;
 
@@ -79,6 +80,9 @@ public:
         double max_mm
     );
 
+signals:
+    void trackingStatisticsChanged(const QStringList &values);
+
 protected:
     void paintEvent(
         QPaintEvent *event
@@ -115,6 +119,8 @@ private:
     };
 
     void paintAnticipation(QPainter &painter);
+    void publishTrackingStatistics(const QStringList &values);
+    QStringList lastTrackingStatistics;
 
     int selectedBody = 0;
 

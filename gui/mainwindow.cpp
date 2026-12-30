@@ -1,3 +1,4 @@
+#include "../core/headland_control.h"
 #include <QCheckBox>
 #include <QProcess>
 #include <QMessageBox>
@@ -1929,77 +1930,39 @@ QWidget *MainWindow::createDashboardPage()
     mainLayout->setSpacing(4);
 
 
-    QLabel *title =
-    new QLabel(
-        "HAGIE CONTROL"
-    );
-
-    title->setAlignment(
-        Qt::AlignCenter
-    );
-
-    title->setStyleSheet(
-        "font-size: 26px;"
-        "font-weight: bold;"
-    );
-
-    QHBoxLayout *dashboardHeaderLayout = new QHBoxLayout();
-    dashboardHeaderLayout->addWidget(title, 1);
-
     QFrame *dashboardSpeedFrame = new QFrame();
     dashboardSpeedFrame->setObjectName("dashboardSpeedFrame");
-    dashboardSpeedFrame->setMinimumWidth(380);
-    dashboardSpeedFrame->setFixedHeight(44);
+    dashboardSpeedFrame->setFixedWidth(190);
+    dashboardSpeedFrame->setFixedHeight(110);
     dashboardSpeedFrame->setStyleSheet(
         "QFrame#dashboardSpeedFrame {"
         "background-color: #f3f6f8; border: 2px solid #708090;"
         "border-radius: 8px; }"
     );
-    QHBoxLayout *dashboardSpeedLayout = new QHBoxLayout(dashboardSpeedFrame);
+    QVBoxLayout *dashboardSpeedLayout = new QVBoxLayout(dashboardSpeedFrame);
     dashboardSpeedLayout->setContentsMargins(8, 2, 8, 2);
-    dashboardSpeedLayout->setSpacing(8);
-    QLabel *dashboardSpeedTitle = new QLabel("VELOCIDAD");
-    dashboardSpeedTitle->setAlignment(Qt::AlignCenter);
-    dashboardSpeedTitle->setStyleSheet(
-        "font-size: 10px; font-weight: bold; color: #344454;"
-    );
-    dashboardSpeedValueLabel = new QLabel("--- km/h");
+    dashboardSpeedLayout->setSpacing(2);
+    dashboardSpeedValueLabel = new QLabel("---");
     dashboardSpeedValueLabel->setAlignment(Qt::AlignCenter);
     dashboardSpeedValueLabel->setStyleSheet(
-        "font-size: 24px; font-weight: bold; color: #344454;"
+        "font-size: 44px; font-weight: bold; color: #344454;"
     );
     dashboardSpeedSourceLabel = new QLabel("FUENTE: ---");
     dashboardSpeedSourceLabel->setAlignment(Qt::AlignCenter);
     dashboardSpeedSourceLabel->setStyleSheet(
         "font-size: 10px; font-weight: bold; color: #344454;"
     );
-    dashboardSpeedLayout->addWidget(dashboardSpeedTitle);
+    QLabel *speedTitle = new QLabel("VELOCIDAD (km/h)");
+    speedTitle->setAlignment(Qt::AlignCenter);
+    speedTitle->setStyleSheet(
+        "font-size: 12px; font-weight: bold; color: #344454;"
+    );
+
+    dashboardSpeedLayout->addWidget(speedTitle);
     dashboardSpeedLayout->addWidget(dashboardSpeedValueLabel);
     dashboardSpeedLayout->addWidget(dashboardSpeedSourceLabel);
-    dashboardHeaderLayout->addWidget(dashboardSpeedFrame);
-    mainLayout->addLayout(dashboardHeaderLayout);
 
-
-    QLabel *subtitle =
-        new QLabel(
-            "Control de altura · Detección y verificación de despanojado"
-        );
-
-    subtitle->setAlignment(
-        Qt::AlignCenter
-    );
-
-    subtitle->setStyleSheet(
-        "font-size: 15px;"
-        "font-weight: normal;"
-    );
-
-    mainLayout->addWidget(subtitle);
-
-
-    /*
-     * Panel de 6 cuerpos.
-     */
+    // Panel de 6 cuerpos.
     QGridLayout *bodyGrid =
         new QGridLayout();
 
@@ -2015,10 +1978,13 @@ QWidget *MainWindow::createDashboardPage()
             QFrame::StyledPanel
         );
 
-        QVBoxLayout *layout =
-            new QVBoxLayout(frame);
-        layout->setContentsMargins(6, 6, 6, 6);
-        layout->setSpacing(3);
+        QGridLayout *layout =
+            new QGridLayout(frame);
+        layout->setContentsMargins(5, 3, 5, 3);
+        layout->setHorizontalSpacing(8);
+        layout->setVerticalSpacing(1);
+        layout->setColumnStretch(0, 1);
+        layout->setColumnStretch(1, 1);
 
 
         QLabel *bodyTitle =
@@ -2028,7 +1994,7 @@ QWidget *MainWindow::createDashboardPage()
             );
 
         bodyTitle->setAlignment(
-            Qt::AlignCenter
+            Qt::AlignLeft | Qt::AlignVCenter
         );
 
         bodyTitle->setStyleSheet(
@@ -2053,11 +2019,14 @@ QWidget *MainWindow::createDashboardPage()
             new QLabel("Falla: OK");
 
 
-        layout->addWidget(heightLabels[body]);
-        layout->addWidget(targetLabels[body]);
-        layout->addWidget(modeLabels[body]);
-        layout->addWidget(valveLabels[body]);
-        layout->addWidget(faultLabels[body]);
+        layout->addWidget(bodyTitle,          0, 0);
+        layout->addWidget(faultLabels[body],  0, 1);
+
+        layout->addWidget(heightLabels[body], 1, 0);
+        layout->addWidget(modeLabels[body],   1, 1);
+
+        layout->addWidget(targetLabels[body], 2, 0);
+        layout->addWidget(valveLabels[body],  2, 1);
 
 
         bodyGrid->addWidget(
@@ -2088,6 +2057,8 @@ QWidget *MainWindow::createDashboardPage()
         new QVBoxLayout(
             tasselPerformanceFrame
         );
+    tasselPerformanceLayout->setContentsMargins(5, 3, 5, 3);
+    tasselPerformanceLayout->setSpacing(2);
 
 
     QLabel *tasselPerformanceTitle =
@@ -2314,18 +2285,16 @@ QWidget *MainWindow::createDashboardPage()
     trendControlsLayout->addStretch();
 
 
-    mainLayout->addLayout(
-        trendControlsLayout
-    );
+
 
     heightTrendWidget =
         new HeightTrendWidget();
-    heightTrendWidget->setMinimumHeight(450);
+    heightTrendWidget->setMinimumHeight(220);
 
     QHBoxLayout *anticipationCurvesLayout =
         new QHBoxLayout();
 
-    anticipationCurvesLayout->addStretch();
+    anticipationCurvesLayout->setSpacing(3);
 
     const char *curveNames[] = {
         "P95 bruto",
@@ -2376,9 +2345,6 @@ QWidget *MainWindow::createDashboardPage()
     }
 
     anticipationCurvesLayout->addStretch();
-
-    mainLayout->addLayout(
-        anticipationCurvesLayout);
 
     heightTrendWidget->setAutoScale(
         trendScaleCombo->currentText() == "AUTO"
@@ -2488,10 +2454,78 @@ QWidget *MainWindow::createDashboardPage()
         trendTimeCombo->currentData().toDouble()
     );
 
-    mainLayout->addWidget(
+    QVBoxLayout *trendLeftLayout = new QVBoxLayout();
+    trendLeftLayout->setSpacing(2);
+    trendLeftLayout->addLayout(trendControlsLayout);
+    trendLeftLayout->addLayout(anticipationCurvesLayout);
+    trendLeftLayout->addWidget(heightTrendWidget, 1);
+
+    QVBoxLayout *trendRightLayout = new QVBoxLayout();
+    trendRightLayout->setSpacing(4);
+    trendRightLayout->addWidget(dashboardSpeedFrame);
+
+    QFrame *trackingFrame = new QFrame();
+    trackingFrame->setFrameShape(QFrame::StyledPanel);
+    trackingFrame->setFixedWidth(190);
+
+    QGridLayout *trackingLayout = new QGridLayout(trackingFrame);
+    trackingLayout->setContentsMargins(4, 3, 4, 3);
+    trackingLayout->setHorizontalSpacing(4);
+    trackingLayout->setVerticalSpacing(3);
+    trackingLayout->setColumnStretch(0, 1);
+
+    const QStringList trackingNames = {
+        "Error instant.",
+        "Error medio abs.",
+        "Error RMS",
+        "Maximo positivo",
+        "Maximo negativo",
+        "Dentro de +/-10 mm"
+    };
+
+    QVector<QLabel *> trackingValues;
+
+    for (int i = 0; i < trackingNames.size(); ++i)
+    {
+        QLabel *nameLabel = new QLabel(trackingNames[i]);
+        nameLabel->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        nameLabel->setStyleSheet("font-size: 12px;");
+
+        QLabel *valueLabel = new QLabel(
+            i == 5 ? "-- %" : "-- mm");
+        valueLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        valueLabel->setStyleSheet(
+            "font-size: 15px; font-weight: bold;");
+
+        trackingLayout->addWidget(nameLabel, i, 0);
+        trackingLayout->addWidget(valueLabel, i, 1);
+        trackingValues.append(valueLabel);
+    }
+
+    connect(
         heightTrendWidget,
-        1
+        &HeightTrendWidget::trackingStatisticsChanged,
+        this,
+        [trackingValues](const QStringList &values)
+        {
+            if (values.size() != trackingValues.size())
+                return;
+
+            for (int i = 0; i < values.size(); ++i)
+                trackingValues[i]->setText(values[i]);
+        },
+        Qt::QueuedConnection
     );
+
+    trendRightLayout->addWidget(trackingFrame);
+    trendRightLayout->addStretch();
+
+    QHBoxLayout *trendSectionLayout = new QHBoxLayout();
+    trendSectionLayout->setSpacing(6);
+    trendSectionLayout->addLayout(trendLeftLayout, 1);
+    trendSectionLayout->addLayout(trendRightLayout);
+
+    mainLayout->addLayout(trendSectionLayout, 1);
 
 
     /*
@@ -2511,8 +2545,32 @@ QWidget *MainWindow::createDashboardPage()
         "color: white;"
     );
 
-    mainLayout->addWidget(
-        stopButton
+    headlandButton = new QPushButton("MODO CABECERA");
+    headlandButton->setMinimumHeight(70);
+    headlandButton->setStyleSheet(
+        "font-size: 22px;"
+        "font-weight: bold;"
+        "background-color: #1565c0;"
+        "color: white;"
+    );
+
+    QHBoxLayout *operationButtons = new QHBoxLayout();
+    operationButtons->addWidget(stopButton, 1);
+    operationButtons->addWidget(headlandButton, 1);
+
+    mainLayout->addLayout(operationButtons);
+
+    connect(
+        headlandButton,
+        &QPushButton::clicked,
+        this,
+        [this]()
+        {
+            if (headlandActive)
+                finishHeadland();
+            else
+                startHeadland();
+        }
     );
 
     connect(
@@ -2521,6 +2579,8 @@ QWidget *MainWindow::createDashboardPage()
         this,
         [this]()
         {
+            clearHeadlandState();
+
             /*
             * Cancelar todos los modos AUTO locales.
             */
@@ -2551,7 +2611,10 @@ QWidget *MainWindow::createDashboardPage()
             */
             if (stm32Worker != nullptr)
             {
-                stm32Worker->stopAllValves();
+                {
+                    clearHeadlandState();
+                    stm32Worker->stopAllValves();
+                }
                 qInfo() << "PARADA TOTAL DASHBOARD -> stopAllValves()";
             }
         }
@@ -3343,7 +3406,10 @@ void MainWindow::recoverCameras()
     }
 
     if (stm32Worker != nullptr)
-        stm32Worker->stopAllValves();
+        {
+            clearHeadlandState();
+            stm32Worker->stopAllValves();
+        }
 
     visionHeightSource->submitResult(
         VisionHeightSource::VisionResult{});
@@ -5732,6 +5798,11 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive)
+                    return;
+
+                headlandResumeVision[body] = false;
+
                 testAutoEnabled[body] =
                     false;
 
@@ -5800,6 +5871,11 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive)
+                    return;
+
+                headlandResumeVision[body] = false;
+
                 if (stm32Worker == nullptr)
                 {
                     return;
@@ -5876,6 +5952,11 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive)
+                    return;
+
+                headlandResumeVision[body] = false;
+
                 if (stm32Worker == nullptr ||
                     state == nullptr ||
                     heightTargetController == nullptr)
@@ -6152,6 +6233,9 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive || headlandResumeVision[body])
+                    return;
+
                 if (stm32Worker == nullptr)
                 {
                     return;
@@ -6174,6 +6258,9 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive || headlandResumeVision[body])
+                    return;
+
                 if (stm32Worker == nullptr)
                 {
                     return;
@@ -6199,6 +6286,12 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive || headlandResumeVision[body])
+                {
+                    abortHeadland("STOP");
+                    return;
+                }
+
                 testAutoEnabled[body] =
                     false;
 
@@ -6245,6 +6338,9 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive || headlandResumeVision[body])
+                    return;
+
                 if (stm32Worker == nullptr)
                 {
                     return;
@@ -6267,6 +6363,9 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
+                if (headlandActive || headlandResumeVision[body])
+                    return;
+
                 if (stm32Worker == nullptr)
                 {
                     return;
@@ -6368,6 +6467,14 @@ QWidget *MainWindow::createTestsPage()
         this,
         [this]()
         {
+            if (headlandActive)
+            {
+                updateHeadland();
+                return;
+            }
+
+            updateHeadlandResume();
+
             if (stm32Worker == nullptr)
             {
                 return;
@@ -6927,7 +7034,10 @@ QWidget *MainWindow::createTestsPage()
             }
 
 
-            stm32Worker->stopAllValves();
+            {
+                clearHeadlandState();
+                stm32Worker->stopAllValves();
+            }
         }
     );
 
@@ -14626,6 +14736,9 @@ void MainWindow::updateRealAnticipation()
 void MainWindow::updateRealAnticipationBody(
     std::size_t body)
 {
+    if (headlandActive)
+        return;
+
     auto& real = realAnticipationBodies[body];
     constexpr uint64_t encoderTimeoutMs = 500;
     constexpr uint64_t visionTimeoutMs = 500;
@@ -14679,26 +14792,7 @@ void MainWindow::updateRealAnticipationBody(
                     << "Cuerpo:" << body + 1
                     << "Motivo:" << motivo;
 
-        real.realAnticipationTravelTracker.reset();
-        real.realAnticipationController.reset();
-
-        real.realAnticipationInitialized = false;
-        real.realAnticipationLastCaptureMs = 0;
-        real.realAnticipationLastEncoderMs = 0;
-        real.realAnticipationLastCamera = -1;
-        real.realAnticipationLastSpeedSource = -1;
-        real.realAnticipationLastPulses = 0;
-        real.realAnticipationLastSpeedRxMs = 0;
-        real.realAnticipationLastUptimeMs = 0;
-        real.realAnticipationLastPulsesPerMeter = 0.0;
-        real.realAnticipationLastManualSpeed = 0.0;
-        real.realAnticipationTravelHistory.clear();
-
-        real.realAnticipationEncoderMm = 0.0;
-        real.realAnticipationEncoderVelocity = 0.0;
-
-        real.realAnticipationResult = {};
-        real.realAnticipationResultTimestampMs = 0;
+        resetRealAnticipationHistory(body);
     };
 
     // Exclusivamente camaras 3D reales.
@@ -14725,6 +14819,11 @@ void MainWindow::updateRealAnticipationBody(
 
     const auto system = state->getSystemState();
     const auto encoder = state->getBodyState(body);
+
+    if (headlandResumeVision[body] &&
+        encoder.vision_timestamp_ms <= headlandResumeSinceMs)
+        return;
+
 
     const auto result = visionHeightSource->getResult();
     const auto& vision = result.bodies[body];
@@ -17480,12 +17579,12 @@ void MainWindow::updateSpeedUi()
         dashboardSpeedValueLabel->setText(
             unavailable ? QString("SIN DATO") :
             uncalibrated ? QString("SIN CALIBRAR") :
-            QString("%1 km/h").arg(getForwardSpeedKmh(), 0, 'f', 1)
+            QString("%1").arg(getForwardSpeedKmh(), 0, 'f', 1)
         );
         dashboardSpeedValueLabel->setStyleSheet(
             unavailable || uncalibrated
                 ? "font-size: 18px; font-weight: bold; color: #984500;"
-                : "font-size: 24px; font-weight: bold; color: #172a3a;"
+                : "font-size: 44px; font-weight: bold; color: #172a3a;"
         );
         dashboardSpeedSourceLabel->setText(
             sensor ? "SENSOR STM32" : "MANUAL / PRUEBAS"
@@ -20207,3 +20306,405 @@ void MainWindow::applyTemporalFilterConfiguration()
     vision3DProcessor->setTemporalFilterConfig(config);
 }
 
+
+
+void MainWindow::resetRealAnticipationHistory(std::size_t body)
+{
+    auto &real = realAnticipationBodies[body];
+        real.realAnticipationTravelTracker.reset();
+        real.realAnticipationController.reset();
+
+        real.realAnticipationInitialized = false;
+        real.realAnticipationLastCaptureMs = 0;
+        real.realAnticipationLastEncoderMs = 0;
+        real.realAnticipationLastCamera = -1;
+        real.realAnticipationLastSpeedSource = -1;
+        real.realAnticipationLastPulses = 0;
+        real.realAnticipationLastSpeedRxMs = 0;
+        real.realAnticipationLastUptimeMs = 0;
+        real.realAnticipationLastPulsesPerMeter = 0.0;
+        real.realAnticipationLastManualSpeed = 0.0;
+        real.realAnticipationTravelHistory.clear();
+
+        real.realAnticipationEncoderMm = 0.0;
+        real.realAnticipationEncoderVelocity = 0.0;
+
+        real.realAnticipationResult = {};
+        real.realAnticipationResultTimestampMs = 0;
+}
+
+
+
+static uint64_t headlandNowMs()
+{
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()
+        ).count()
+    );
+}
+
+bool MainWindow::headlandBodyReady(
+    std::size_t body,
+    const HagieState::BodyState &bs,
+    uint64_t nowMs) const
+{
+    const auto &cal = bodyCalibration[body];
+
+    return configBodyEnabledCheck[body] &&
+           configBodyEnabledCheck[body]->isChecked() &&
+           cal.calibrated &&
+           cal.referenced &&
+           bs.encoder_referenced &&
+           bs.faults == 0 &&
+           cal.realMinimumHeightMm >= 0 &&
+           cal.realMaximumHeightMm > cal.realMinimumHeightMm &&
+           cal.realMaximumHeightMm <= 32767 &&
+           bs.height_mm >= cal.realMinimumHeightMm &&
+           bs.encoder_timestamp_ms != 0 &&
+           nowMs >= bs.encoder_timestamp_ms &&
+           nowMs - bs.encoder_timestamp_ms <= 500;
+}
+
+void MainWindow::clearHeadlandState()
+{
+    bool wasActive = headlandActive;
+
+    for (bool pending : headlandResumeVision)
+        wasActive = wasActive || pending;
+
+    headlandActive = false;
+    headlandSelected.fill(false);
+    headlandReached.fill(false);
+    headlandResumeVision.fill(false);
+    headlandResumeSinceMs = 0;
+
+    if (wasActive)
+    {
+        testAutoEnabled.fill(false);
+        testVisionAutoEnabled.fill(false);
+
+        visionLossSinceMs.fill(0);
+        spatialGapSinceMs.fill(0);
+    }
+
+    if (headlandButton)
+        headlandButton->setText("MODO CABECERA");
+}
+
+void MainWindow::abortHeadland(const char *reason)
+{
+    clearHeadlandState();
+
+    testAutoEnabled.fill(false);
+    testVisionAutoEnabled.fill(false);
+
+    if (stm32Worker)
+        stm32Worker->stopAllValves();
+
+    if (headlandButton)
+        headlandButton->setText("CABECERA - DETENIDA");
+
+    qWarning() << "[CABECERA] DETENIDA:" << reason;
+}
+
+void MainWindow::startHeadland()
+{
+    if (!stm32Worker || !state ||
+        stm32Worker->isPlaybackInterlocked())
+    {
+        abortHeadland("SISTEMA NO DISPONIBLE");
+        return;
+    }
+
+    const auto system = state->getSystemState();
+
+    if (!system.stm32_connected ||
+        !system.can_ok ||
+        system.system_faults != 0)
+    {
+        abortHeadland("FALLA DE SISTEMA");
+        return;
+    }
+
+    const uint64_t nowMs = headlandNowMs();
+
+    std::array<bool, HagieState::BODY_COUNT> selected {};
+    bool any = false;
+
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        if (!configBodyEnabledCheck[body] ||
+            !configBodyEnabledCheck[body]->isChecked())
+            continue;
+
+        const auto bs = state->getBodyState(body);
+
+        if (!headlandBodyReady(body, bs, nowMs))
+        {
+            abortHeadland("CUERPO SIN CONDICIONES");
+            return;
+        }
+
+        selected[body] = true;
+        any = true;
+    }
+
+    if (!any)
+    {
+        abortHeadland("SIN CUERPOS HABILITADOS");
+        return;
+    }
+
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        headlandResumeVision[body] =
+            selected[body] &&
+            (testVisionAutoEnabled[body] ||
+             headlandResumeVision[body]);
+
+        headlandMaximum[body] =
+            bodyCalibration[body].realMaximumHeightMm;
+
+        if (selected[body] && testModeLabels[body])
+            testModeLabels[body]->setText("Modo: CABECERA - SUBIDA");
+    }
+
+    testAutoEnabled.fill(false);
+    testVisionAutoEnabled.fill(false);
+
+    visionLossSinceMs.fill(0);
+    spatialGapSinceMs.fill(0);
+
+    stm32Worker->stopAllValves();
+
+    headlandSelected = selected;
+    headlandReached.fill(false);
+    headlandStartedMs = nowMs;
+    headlandResumeSinceMs = 0;
+    headlandActive = true;
+
+    headlandButton->setText("RETOMAR TRABAJO");
+
+    qInfo() << "[CABECERA] INICIADA";
+}
+
+void MainWindow::updateHeadland()
+{
+    if (!state || !stm32Worker ||
+        stm32Worker->isPlaybackInterlocked())
+    {
+        abortHeadland("PERDIDA DE COMUNICACION");
+        return;
+    }
+
+    const auto system = state->getSystemState();
+
+    if (!system.stm32_connected ||
+        !system.can_ok ||
+        system.system_faults != 0)
+    {
+        abortHeadland("FALLA DE SISTEMA");
+        return;
+    }
+
+    const uint64_t nowMs = headlandNowMs();
+
+    // Validar todos los cuerpos antes de enviar consignas.
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        if (!headlandSelected[body])
+            continue;
+
+        const auto bs = state->getBodyState(body);
+
+        if (!headlandBodyReady(body, bs, nowMs) ||
+            headlandMaximum[body] !=
+                bodyCalibration[body].realMaximumHeightMm)
+        {
+            abortHeadland("FALLA O CAMBIO DE CALIBRACION");
+            return;
+        }
+    }
+
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        if (!headlandSelected[body])
+            continue;
+
+        const auto bs = state->getBodyState(body);
+
+        const uint64_t bodyNowMs = headlandNowMs();
+
+        const auto decision = HeadlandControl::evaluate(
+            headlandBodyReady(body, bs, bodyNowMs) &&
+                headlandMaximum[body] ==
+                    bodyCalibration[body].realMaximumHeightMm,
+            headlandReached[body],
+            bs.upper_limit_active,
+            bs.height_mm,
+            headlandMaximum[body],
+            bodyNowMs - headlandStartedMs
+        );
+
+        switch (decision.action)
+        {
+            case HeadlandControl::Action::Hold:
+                break;
+
+            case HeadlandControl::Action::Stop:
+                headlandReached[body] = true;
+
+                stm32Worker->setValveCommand(
+                    static_cast<uint8_t>(body), 0);
+
+                if (testModeLabels[body])
+                    testModeLabels[body]->setText(
+                        "Modo: CABECERA - ARRIBA");
+                break;
+
+            case HeadlandControl::Action::Raise:
+                stm32Worker->setTargetHeight(
+                    static_cast<uint8_t>(body),
+                    decision.targetMm);
+                break;
+
+            case HeadlandControl::Action::Abort:
+                abortHeadland("CONDICIONES O TIEMPO MAXIMO");
+                return;
+        }
+    }
+}
+
+void MainWindow::finishHeadland()
+{
+    if (!stm32Worker)
+    {
+        abortHeadland("STM32 NO DISPONIBLE");
+        return;
+    }
+
+    stm32Worker->stopAllValves();
+
+    headlandActive = false;
+    headlandResumeSinceMs = headlandNowMs();
+
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        if (!headlandSelected[body])
+            continue;
+
+        resetRealAnticipationHistory(body);
+
+        if (testModeLabels[body])
+            testModeLabels[body]->setText(
+                headlandResumeVision[body]
+                    ? "Modo: ESPERANDO AUTO VISION"
+                    : "Modo: MANUAL");
+    }
+
+    headlandSelected.fill(false);
+    headlandReached.fill(false);
+
+    headlandButton->setText("MODO CABECERA");
+    qInfo() << "[CABECERA] RETOMAR TRABAJO";
+}
+
+void MainWindow::updateHeadlandResume()
+{
+    bool pending = false;
+
+    for (bool value : headlandResumeVision)
+        pending = pending || value;
+
+    if (!pending)
+        return;
+
+    if (!state || !stm32Worker ||
+        stm32Worker->isPlaybackInterlocked())
+    {
+        abortHeadland("SISTEMA NO DISPONIBLE");
+        return;
+    }
+
+    const auto system = state->getSystemState();
+
+    if (!system.stm32_connected ||
+        !system.can_ok ||
+        system.system_faults != 0)
+    {
+        abortHeadland("FALLA AL RETOMAR");
+        return;
+    }
+
+    const uint64_t nowMs = headlandNowMs();
+
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        if (!headlandResumeVision[body])
+            continue;
+
+        const auto bs = state->getBodyState(body);
+        const auto &real = realAnticipationBodies[body];
+
+        if (!headlandBodyReady(body, bs, nowMs))
+        {
+            abortHeadland("CUERPO NO DISPONIBLE AL RETOMAR");
+            return;
+        }
+
+        if (!system.vision_running ||
+            !bs.vision_valid ||
+            !isBodyCoveredByActiveCamera(body) ||
+            bs.vision_timestamp_ms <= headlandResumeSinceMs ||
+            nowMs < bs.vision_timestamp_ms ||
+            nowMs - bs.vision_timestamp_ms > 500 ||
+            !real.realAnticipationInitialized ||
+            real.realAnticipationResultTimestampMs <=
+                headlandResumeSinceMs)
+        {
+            continue;
+        }
+
+        uint16_t targetMm = 0;
+
+        testVisionAutoEnabled[body] = true;
+
+        if (!getRealVisionControlTarget(body, targetMm))
+        {
+            testVisionAutoEnabled[body] = false;
+            continue;
+        }
+
+        headlandResumeVision[body] = false;
+        testAutoEnabled[body] = false;
+
+        if (testModeLabels[body])
+            testModeLabels[body]->setText("Modo: AUTO VISION");
+
+        if (testVisionAutoButtons[body])
+            testVisionAutoButtons[body]->setStyleSheet(
+                "font-weight: bold; background-color: lightgreen;");
+
+        if (testManualButtons[body])
+            testManualButtons[body]->setStyleSheet("");
+
+        if (testAutoButtons[body])
+            testAutoButtons[body]->setStyleSheet("");
+
+        if (testDownButtons[body])
+            testDownButtons[body]->setEnabled(false);
+
+        if (testUpButtons[body])
+            testUpButtons[body]->setEnabled(false);
+
+        qInfo() << "[CABECERA] AUTO VISION RECUPERADO"
+                << body + 1;
+    }
+}

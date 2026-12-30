@@ -958,6 +958,39 @@ private:
         HagieState::BODY_COUNT
     > testVisionAutoEnabled {};
 
+    QPushButton *headlandButton = nullptr;
+
+    bool headlandActive = false;
+
+    std::array<bool, HagieState::BODY_COUNT>
+        headlandSelected {};
+
+    std::array<bool, HagieState::BODY_COUNT>
+        headlandReached {};
+
+    std::array<bool, HagieState::BODY_COUNT>
+        headlandResumeVision {};
+
+    std::array<int, HagieState::BODY_COUNT>
+        headlandMaximum {};
+
+    uint64_t headlandStartedMs = 0;
+    uint64_t headlandResumeSinceMs = 0;
+
+    void startHeadland();
+    void finishHeadland();
+    void updateHeadland();
+    void updateHeadlandResume();
+    void clearHeadlandState();
+    void abortHeadland(const char *reason);
+
+    bool headlandBodyReady(
+        std::size_t body,
+        const HagieState::BodyState &bs,
+        uint64_t nowMs) const;
+
+    void resetRealAnticipationHistory(std::size_t body);
+
     // Instante de inicio de perdida de vision por cuerpo.
     std::array<
         uint64_t,
