@@ -1241,6 +1241,22 @@ private:
     QLabel *configCurrentSpeedLabel = nullptr;
     QLabel *dashboardSpeedValueLabel = nullptr;
     QLabel *dashboardSpeedSourceLabel = nullptr;
+
+    QPushButton *dashboardStopButton = nullptr;
+
+    QLabel *cameraOperationBodyLabel = nullptr;
+    QLabel *cameraOperationTargetLabel = nullptr;
+
+    QPushButton *cameraManualModeButton = nullptr;
+    QPushButton *cameraAutoTestModeButton = nullptr;
+    QPushButton *cameraAutoVisionModeButton = nullptr;
+    QPushButton *cameraHeadlandButton = nullptr;
+
+    QLabel *cameraSpeedValueLabel = nullptr;
+    QLabel *cameraSpeedSourceLabel = nullptr;
+
+    void refreshCameraOperationControls();
+    bool cameraAutoReady(std::size_t body) const;
     QLabel *configSpeedCalibrationStatusLabel = nullptr;
     QPushButton *configSpeedCalibrationStartButton = nullptr;
     QPushButton *configSpeedCalibrationFinishButton = nullptr;

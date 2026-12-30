@@ -2536,6 +2536,8 @@ QWidget *MainWindow::createDashboardPage()
             "PARADA TOTAL CUERPOS"
         );
 
+    dashboardStopButton = stopButton;
+
     stopButton->setMinimumHeight(70);
 
     stopButton->setStyleSheet(
@@ -2640,21 +2642,159 @@ QWidget *MainWindow::createCamerasPage()
         new QVBoxLayout(page);
 
 
-    QLabel *title =
-        new QLabel(
-            "CÁMARAS"
-        );
+    QHBoxLayout *operationLayout = new QHBoxLayout();
+    operationLayout->setSpacing(3);
 
-    title->setAlignment(
-        Qt::AlignCenter
-    );
+    QVBoxLayout *bodyInfoLayout = new QVBoxLayout();
+    bodyInfoLayout->setSpacing(0);
 
-    title->setStyleSheet(
-        "font-size: 22px;"
+    cameraOperationBodyLabel = new QLabel(
+        QString("CUERPO %1").arg(cameraDiagnosticBody + 1));
+    cameraOperationBodyLabel->setStyleSheet(
+        "font-size: 16px; font-weight: bold;");
+
+    cameraOperationTargetLabel = new QLabel("TEST: --- mm");
+    cameraOperationTargetLabel->setStyleSheet(
+        "font-size: 12px;");
+
+    bodyInfoLayout->addWidget(cameraOperationBodyLabel);
+    bodyInfoLayout->addWidget(cameraOperationTargetLabel);
+
+    operationLayout->addLayout(bodyInfoLayout);
+
+    cameraManualModeButton = new QPushButton("MANUAL");
+    cameraAutoTestModeButton = new QPushButton("AUTO TEST");
+    cameraAutoVisionModeButton = new QPushButton("AUTO VISION");
+
+    for (auto *button : {
+        cameraManualModeButton,
+        cameraAutoTestModeButton,
+        cameraAutoVisionModeButton})
+    {
+        button->setMinimumHeight(40);
+        button->setEnabled(false);
+        operationLayout->addWidget(button, 1);
+    }
+
+    cameraHeadlandButton = new QPushButton("CABECERA");
+    cameraHeadlandButton->setMinimumHeight(40);
+    cameraHeadlandButton->setStyleSheet(
+        "font-size: 13px;"
         "font-weight: bold;"
+        "background-color: #1565c0;"
+        "color: white;"
     );
 
-    layout->addWidget(title);
+    operationLayout->addWidget(cameraHeadlandButton, 1);
+
+    connect(cameraHeadlandButton, &QPushButton::clicked,
+            this, [this]()
+    {
+        if (headlandButton)
+            headlandButton->click();
+
+        refreshCameraOperationControls();
+    });
+
+    QPushButton *cameraStopButton =
+        new QPushButton("PARADA TOTAL");
+
+    cameraStopButton->setMinimumHeight(44);
+    cameraStopButton->setStyleSheet(
+        "background-color: red;"
+        "color: white;"
+        "font-size: 15px;"
+        "font-weight: bold;");
+
+    operationLayout->addWidget(cameraStopButton, 1);
+
+    QFrame *speedFrame = new QFrame();
+    speedFrame->setFixedWidth(140);
+    speedFrame->setMinimumHeight(50);
+    speedFrame->setFrameShape(QFrame::StyledPanel);
+
+    QVBoxLayout *speedLayout = new QVBoxLayout(speedFrame);
+    speedLayout->setContentsMargins(3, 1, 3, 1);
+    speedLayout->setSpacing(0);
+
+    cameraSpeedValueLabel = new QLabel("--- km/h");
+    cameraSpeedValueLabel->setAlignment(Qt::AlignCenter);
+    cameraSpeedValueLabel->setStyleSheet(
+        "font-size: 24px; font-weight: bold;");
+
+    cameraSpeedSourceLabel = new QLabel("FUENTE: ---");
+    cameraSpeedSourceLabel->setAlignment(Qt::AlignCenter);
+    cameraSpeedSourceLabel->setStyleSheet(
+        "font-size: 10px; font-weight: bold;");
+
+    speedLayout->addWidget(cameraSpeedValueLabel);
+    speedLayout->addWidget(cameraSpeedSourceLabel);
+
+    operationLayout->addWidget(speedFrame);
+
+    layout->addLayout(operationLayout);
+
+    connect(cameraManualModeButton, &QPushButton::clicked,
+            this, [this]()
+    {
+        const auto body = cameraDiagnosticBody;
+
+        if (body >= HagieState::BODY_COUNT || headlandActive)
+            return;
+
+        if (testManualButtons[body])
+            testManualButtons[body]->click();
+
+        refreshCameraOperationControls();
+    });
+
+    connect(cameraAutoTestModeButton, &QPushButton::clicked,
+            this, [this]()
+    {
+        const auto body = cameraDiagnosticBody;
+
+        if (!cameraAutoReady(body))
+            return;
+
+        auto *spin = testTargetHeightSpin[body];
+
+        if (!spin)
+            return;
+
+        const auto &cal = bodyCalibration[body];
+
+        if (spin->value() < cal.realMinimumHeightMm ||
+            spin->value() > cal.realMaximumHeightMm)
+            return;
+
+        if (testAutoButtons[body])
+            testAutoButtons[body]->click();
+
+        refreshCameraOperationControls();
+    });
+
+    connect(cameraAutoVisionModeButton, &QPushButton::clicked,
+            this, [this]()
+    {
+        const auto body = cameraDiagnosticBody;
+
+        if (!cameraAutoReady(body))
+            return;
+
+        if (testVisionAutoButtons[body])
+            testVisionAutoButtons[body]->click();
+
+        refreshCameraOperationControls();
+    });
+
+    connect(cameraStopButton, &QPushButton::clicked,
+            this, [this]()
+    {
+        if (dashboardStopButton)
+            dashboardStopButton->click();
+
+        refreshCameraOperationControls();
+    });
 
 
     /*
@@ -2710,9 +2850,36 @@ QWidget *MainWindow::createCamerasPage()
 
         label->setCursor(Qt::PointingHandCursor);
 
-        connect(label, &QPushButton::clicked,
-                this, [this, body]() {
+        connect(label, &QPushButton::pressed,
+                this, [this, body, label]()
+        {
             cameraDiagnosticBody = body;
+            refreshCameraOperationControls();
+
+            QTimer::singleShot(250, this, [this, body, label]()
+            {
+                if (!label->isDown() || cameraDiagnosticBody != body)
+                    return;
+
+                if (cameraRegionButton)
+                    cameraRegionButton->setChecked(true);
+
+                if (cameraRegionBoxButton)
+                    cameraRegionBoxButton->setChecked(true);
+            });
+        });
+
+        connect(label, &QPushButton::released,
+                this, [this, body]()
+        {
+            if (cameraDiagnosticBody != body)
+                return;
+
+            if (cameraRegionButton)
+                cameraRegionButton->setChecked(false);
+
+            if (cameraRegionBoxButton)
+                cameraRegionBoxButton->setChecked(false);
         });
         label->setMinimumHeight(58);
 
@@ -2778,13 +2945,11 @@ QWidget *MainWindow::createCamerasPage()
     cameraRegionBoxButton->setCheckable(true);
     cameraRegionBoxButton->setChecked(false);
 
-    auto *regionButtonsLayout = new QHBoxLayout();
+    cameraRegionButton->setParent(page);
+    cameraRegionBoxButton->setParent(page);
 
-    regionButtonsLayout->addWidget(
-        cameraRegionBoxButton, 1);
-
-    regionButtonsLayout->addWidget(
-        cameraRegionButton, 1);
+    cameraRegionButton->hide();
+    cameraRegionBoxButton->hide();
 
     cameraRecoveryButton =
         new QPushButton("RECUPERAR CÁMARAS");
@@ -2799,8 +2964,8 @@ QWidget *MainWindow::createCamerasPage()
         "padding: 6px;"
     );
 
-    regionButtonsLayout->addWidget(
-        cameraRecoveryButton, 1);
+    cameraRecoveryButton->setParent(page);
+    cameraRecoveryButton->hide();
 
     connect(
         cameraRecoveryButton,
@@ -2809,7 +2974,7 @@ QWidget *MainWindow::createCamerasPage()
         &MainWindow::recoverCameras
     );
 
-    layout->addLayout(regionButtonsLayout);
+
 
     auto *svoPanel = new QWidget(page);
     auto *svoLayout = new QHBoxLayout(svoPanel);
@@ -3651,11 +3816,10 @@ void MainWindow::updateCameraPage()
 
 
     if (cameraRegionButton != nullptr)
-        cameraRegionButton->setVisible(regionAvailable);
+        cameraRegionButton->setVisible(false);
 
     if (cameraRegionBoxButton != nullptr)
-        cameraRegionBoxButton->setVisible(
-            regionAvailable);
+        cameraRegionBoxButton->setVisible(false);
 
     const bool showRegionBox =
         regionAvailable &&
@@ -17594,8 +17758,28 @@ void MainWindow::updateSpeedUi()
                 ? "font-size: 10px; font-weight: bold; color: #176642;"
                 : "font-size: 10px; font-weight: bold; color: #984500;"
         );
+
+        if (cameraSpeedValueLabel && cameraSpeedSourceLabel)
+        {
+            cameraSpeedValueLabel->setText(
+                unavailable || uncalibrated
+                    ? dashboardSpeedValueLabel->text()
+                    : dashboardSpeedValueLabel->text() + " km/h");
+
+            cameraSpeedValueLabel->setStyleSheet(
+                unavailable || uncalibrated
+                    ? "font-size: 14px; font-weight: bold; color: #984500;"
+                    : "font-size: 24px; font-weight: bold; color: #172a3a;");
+
+            cameraSpeedSourceLabel->setText(
+                dashboardSpeedSourceLabel->text());
+
+            cameraSpeedSourceLabel->setStyleSheet(
+                dashboardSpeedSourceLabel->styleSheet());
+        }
     }
 
+    refreshCameraOperationControls();
     updateTasselVerificationTiming();
 }
 
@@ -20707,4 +20891,120 @@ void MainWindow::updateHeadlandResume()
         qInfo() << "[CABECERA] AUTO VISION RECUPERADO"
                 << body + 1;
     }
+}
+
+
+bool MainWindow::cameraAutoReady(std::size_t body) const
+{
+    if (body >= HagieState::BODY_COUNT ||
+        headlandActive ||
+        !stm32Worker ||
+        !state ||
+        stm32Worker->isPlaybackInterlocked())
+        return false;
+
+    const auto system = state->getSystemState();
+    const auto bs = state->getBodyState(body);
+
+    if (!system.stm32_connected ||
+        !system.can_ok ||
+        system.system_faults != 0)
+        return false;
+
+    return headlandBodyReady(body, bs, headlandNowMs());
+}
+
+void MainWindow::refreshCameraOperationControls()
+{
+    if (cameraHeadlandButton && headlandButton)
+    {
+        cameraHeadlandButton->setText(
+            headlandActive
+                ? "RETOMAR"
+                : headlandButton->text().contains("DETENIDA")
+                    ? "CAB. DETENIDA"
+                    : "CABECERA");
+
+        const QString style = headlandActive
+            ? "font-size: 13px; font-weight: bold; "
+              "background-color: #247b43; color: white;"
+            : "font-size: 13px; font-weight: bold; "
+              "background-color: #1565c0; color: white;";
+
+        if (cameraHeadlandButton->styleSheet() != style)
+            cameraHeadlandButton->setStyleSheet(style);
+    }
+
+    if (!cameraOperationBodyLabel ||
+        !cameraOperationTargetLabel ||
+        !cameraManualModeButton ||
+        !cameraAutoTestModeButton ||
+        !cameraAutoVisionModeButton)
+        return;
+
+    const auto body = cameraDiagnosticBody;
+
+    if (body >= HagieState::BODY_COUNT)
+        return;
+
+    cameraOperationBodyLabel->setText(
+        QString("CUERPO %1").arg(body + 1));
+
+    const auto *spin = testTargetHeightSpin[body];
+
+    cameraOperationTargetLabel->setText(
+        headlandActive
+            ? QString("CABECERA ACTIVA")
+            : headlandResumeVision[body]
+                ? QString("ESPERANDO VISION")
+                : spin
+                    ? QString("TEST: %1 mm").arg(spin->value())
+                    : QString("TEST: --- mm"));
+
+    const bool ready = cameraAutoReady(body);
+
+    const auto &cal = bodyCalibration[body];
+
+    const bool targetValid =
+        spin &&
+        spin->value() >= cal.realMinimumHeightMm &&
+        spin->value() <= cal.realMaximumHeightMm;
+
+    cameraManualModeButton->setEnabled(
+        !headlandActive && testManualButtons[body]);
+
+    cameraAutoTestModeButton->setEnabled(
+        ready && targetValid && testAutoButtons[body]);
+
+    cameraAutoVisionModeButton->setEnabled(
+        ready &&
+        testVisionAutoButtons[body] &&
+        isBodyCoveredByActiveCamera(body));
+
+    auto paintMode = [](QPushButton *button, bool active)
+    {
+        QString style =
+            "font-size: 13px; font-weight: bold; padding: 2px 4px;";
+
+        if (active)
+            style += "background-color: lightgreen;";
+
+        if (button->styleSheet() != style)
+            button->setStyleSheet(style);
+    };
+
+    paintMode(
+        cameraManualModeButton,
+        !headlandActive &&
+        !headlandResumeVision[body] &&
+        !testAutoEnabled[body] &&
+        !testVisionAutoEnabled[body]);
+
+    paintMode(
+        cameraAutoTestModeButton,
+        testAutoEnabled[body]);
+
+    paintMode(
+        cameraAutoVisionModeButton,
+        testVisionAutoEnabled[body]);
 }
