@@ -5611,6 +5611,29 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body](int value)
             {
+                // Envio inmediato exclusivamente en AUTO TEST.
+                if (stm32Worker &&
+                    testAutoEnabled[body] &&
+                    !testVisionAutoEnabled[body])
+                {
+                    const auto& cal = bodyCalibration[body];
+
+                    if (cal.calibrated &&
+                        cal.referenced &&
+                        cal.realMinimumHeightMm >= 0 &&
+                        cal.realMaximumHeightMm >
+                            cal.realMinimumHeightMm &&
+                        cal.realMaximumHeightMm <= 32767 &&
+                        value >= cal.realMinimumHeightMm &&
+                        value <= cal.realMaximumHeightMm)
+                    {
+                        stm32Worker->setTargetHeight(
+                            static_cast<uint8_t>(body),
+                            static_cast<uint16_t>(value)
+                        );
+                    }
+                }
+
                 QSettings settings(
                     configurationFilePath(),
                     QSettings::IniFormat
@@ -6824,10 +6847,12 @@ QWidget *MainWindow::createTestsPage()
 
 
     /*
-     * Reenviar consigna AUTO cada 500 ms.
+     * Renovar consigna AUTO cada 50 ms.
+     * Las validaciones V5 utilizan tiempos absolutos.
      */
+    testAutoTimer->setTimerType(Qt::PreciseTimer);
     testAutoTimer->start(
-        250
+        50
     );
 
     
