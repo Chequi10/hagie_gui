@@ -2730,6 +2730,17 @@ QWidget *MainWindow::createCamerasPage()
     speedLayout->addWidget(cameraSpeedValueLabel);
     speedLayout->addWidget(cameraSpeedSourceLabel);
 
+    QPushButton *cameraInfoButton =
+        new QPushButton("DIAGNÓSTICO");
+
+    cameraInfoButton->setCheckable(true);
+    cameraInfoButton->setChecked(false);
+    cameraInfoButton->setMinimumHeight(40);
+    cameraInfoButton->setStyleSheet(
+        "font-size: 12px; font-weight: bold;"
+    );
+
+    operationLayout->addWidget(cameraInfoButton);
     operationLayout->addWidget(speedFrame);
 
     layout->addLayout(operationLayout);
@@ -2753,7 +2764,7 @@ QWidget *MainWindow::createCamerasPage()
     {
         const auto body = cameraDiagnosticBody;
 
-        if (!cameraAutoReady(body))
+        if (!bodyAutoReady(body))
             return;
 
         auto *spin = testTargetHeightSpin[body];
@@ -2778,7 +2789,7 @@ QWidget *MainWindow::createCamerasPage()
     {
         const auto body = cameraDiagnosticBody;
 
-        if (!cameraAutoReady(body))
+        if (!bodyAutoReady(body))
             return;
 
         if (testVisionAutoButtons[body])
@@ -2931,6 +2942,25 @@ QWidget *MainWindow::createCamerasPage()
         "font-size: 13px;");
 
     layout->addWidget(cameraPerformanceLabel);
+
+    cameraDiagnosticLabel->hide();
+    cameraPerformanceLabel->hide();
+
+    connect(
+        cameraInfoButton,
+        &QPushButton::toggled,
+        this,
+        [this, cameraInfoButton](bool enabled)
+        {
+            cameraInfoVisible = enabled;
+
+            cameraDiagnosticLabel->setVisible(enabled);
+            cameraPerformanceLabel->setVisible(enabled);
+
+            cameraInfoButton->setText(
+                enabled ? "OCULTAR INFO" : "DIAGNÓSTICO");
+        }
+    );
 
 
     cameraRegionButton =
@@ -3723,7 +3753,7 @@ void MainWindow::updateCameraPage()
         cameraHeightPanel->setVisible(showHeights);
 
     if (cameraDiagnosticLabel != nullptr)
-        cameraDiagnosticLabel->setVisible(showHeights);
+        cameraDiagnosticLabel->setVisible(cameraInfoVisible && showHeights);
 
     const bool regionAvailable =
         visionMode == 2 || visionMode == 3;
@@ -3746,8 +3776,7 @@ void MainWindow::updateCameraPage()
             regionAvailable &&
             selectedRgbCamera < Vision3DWorker::CAMERA_COUNT;
 
-        cameraPerformanceLabel->setVisible(
-            showPerformance);
+        cameraPerformanceLabel->setVisible(cameraInfoVisible && (showPerformance));
 
         if (showPerformance &&
             vision3DWorker != nullptr)
@@ -5966,6 +5995,7 @@ QWidget *MainWindow::createTestsPage()
                     return;
 
                 headlandResumeVision[body] = false;
+                headlandResumeTest[body] = false;
 
                 testAutoEnabled[body] =
                     false;
@@ -6039,6 +6069,7 @@ QWidget *MainWindow::createTestsPage()
                     return;
 
                 headlandResumeVision[body] = false;
+                headlandResumeTest[body] = false;
 
                 if (stm32Worker == nullptr)
                 {
@@ -6046,11 +6077,21 @@ QWidget *MainWindow::createTestsPage()
                 }
 
 
+                if (!bodyAutoReady(body) ||
+                    !testTargetHeightSpin[body])
+                    return;
+
+                const auto &cal = bodyCalibration[body];
+
+                const int targetValue =
+                    testTargetHeightSpin[body]->value();
+
+                if (targetValue < cal.realMinimumHeightMm ||
+                    targetValue > cal.realMaximumHeightMm)
+                    return;
+
                 uint16_t target =
-                    static_cast<uint16_t>(
-                        testTargetHeightSpin[body]
-                            ->value()
-                    );
+                    static_cast<uint16_t>(targetValue);
 
 
                 testAutoEnabled[body] =
@@ -6120,8 +6161,10 @@ QWidget *MainWindow::createTestsPage()
                     return;
 
                 headlandResumeVision[body] = false;
+                headlandResumeTest[body] = false;
 
-                if (stm32Worker == nullptr ||
+                if (!bodyAutoReady(body) ||
+                    stm32Worker == nullptr ||
                     state == nullptr ||
                     heightTargetController == nullptr)
                 {
@@ -6397,7 +6440,8 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
-                if (headlandActive || headlandResumeVision[body])
+                if (headlandActive || headlandResumeVision[body] ||
+                    headlandResumeTest[body])
                     return;
 
                 if (stm32Worker == nullptr)
@@ -6422,7 +6466,8 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
-                if (headlandActive || headlandResumeVision[body])
+                if (headlandActive || headlandResumeVision[body] ||
+                    headlandResumeTest[body])
                     return;
 
                 if (stm32Worker == nullptr)
@@ -6450,7 +6495,8 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
-                if (headlandActive || headlandResumeVision[body])
+                if (headlandActive || headlandResumeVision[body] ||
+                    headlandResumeTest[body])
                 {
                     abortHeadland("STOP");
                     return;
@@ -6502,7 +6548,8 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
-                if (headlandActive || headlandResumeVision[body])
+                if (headlandActive || headlandResumeVision[body] ||
+                    headlandResumeTest[body])
                     return;
 
                 if (stm32Worker == nullptr)
@@ -6527,7 +6574,8 @@ QWidget *MainWindow::createTestsPage()
             this,
             [this, body]()
             {
-                if (headlandActive || headlandResumeVision[body])
+                if (headlandActive || headlandResumeVision[body] ||
+                    headlandResumeTest[body])
                     return;
 
                 if (stm32Worker == nullptr)
@@ -6656,6 +6704,25 @@ QWidget *MainWindow::createTestsPage()
                 */
                 if (testAutoEnabled[body])
                 {
+                    if (!bodyAutoReady(body))
+                    {
+                        testAutoEnabled[body] = false;
+
+                        stm32Worker->setValveCommand(
+                            static_cast<uint8_t>(body), 0);
+
+                        if (testModeLabels[body])
+                        {
+                            testModeLabels[body]->setText(
+                                "Modo: MANUAL - AUTO TEST NO DISPONIBLE");
+
+                            testModeLabels[body]->setStyleSheet(
+                                "font-weight: bold; color: red;");
+                        }
+
+                        continue;
+                    }
+
                     const auto &cal = bodyCalibration[body];
 
                     const int minimum = cal.realMinimumHeightMm;
@@ -20557,10 +20624,15 @@ void MainWindow::clearHeadlandState()
     for (bool pending : headlandResumeVision)
         wasActive = wasActive || pending;
 
+    for (bool pending : headlandResumeTest)
+        wasActive = wasActive || pending;
+
     headlandActive = false;
     headlandSelected.fill(false);
     headlandReached.fill(false);
     headlandResumeVision.fill(false);
+    headlandResumeTest.fill(false);
+    headlandResumeTestTarget.fill(0);
     headlandResumeSinceMs = 0;
 
     if (wasActive)
@@ -20619,16 +20691,49 @@ void MainWindow::startHeadland()
     for (std::size_t body = 0;
          body < HagieState::BODY_COUNT; ++body)
     {
-        if (!configBodyEnabledCheck[body] ||
-            !configBodyEnabledCheck[body]->isChecked())
+        const bool workVision =
+            testVisionAutoEnabled[body] ||
+            headlandResumeVision[body];
+
+        const bool workTest =
+            testAutoEnabled[body] ||
+            headlandResumeTest[body];
+
+        if (!workVision && !workTest)
             continue;
 
         const auto bs = state->getBodyState(body);
 
-        if (!headlandBodyReady(body, bs, nowMs))
+        if (!headlandBodyReady(body, bs, headlandNowMs()))
         {
+            qWarning() << "[CABECERA] CUERPO NO DISPONIBLE:"
+                       << body + 1;
+
             abortHeadland("CUERPO SIN CONDICIONES");
             return;
+        }
+
+        if (workTest && !workVision)
+        {
+            const auto *spin = testTargetHeightSpin[body];
+            const auto &cal = bodyCalibration[body];
+
+            if (!spin)
+            {
+                abortHeadland("SIN CONSIGNA AUTO TEST");
+                return;
+            }
+
+            const int target = testAutoEnabled[body]
+                ? spin->value()
+                : headlandResumeTestTarget[body];
+
+            if (target < cal.realMinimumHeightMm ||
+                target > cal.realMaximumHeightMm)
+            {
+                abortHeadland("CONSIGNA AUTO TEST INVALIDA");
+                return;
+            }
         }
 
         selected[body] = true;
@@ -20637,23 +20742,46 @@ void MainWindow::startHeadland()
 
     if (!any)
     {
-        abortHeadland("SIN CUERPOS HABILITADOS");
+        abortHeadland("SIN CUERPOS EN AUTO");
         return;
     }
 
     for (std::size_t body = 0;
          body < HagieState::BODY_COUNT; ++body)
     {
-        headlandResumeVision[body] =
+        const bool restoreVision =
             selected[body] &&
             (testVisionAutoEnabled[body] ||
              headlandResumeVision[body]);
 
+        const bool restoreTest =
+            selected[body] &&
+            !restoreVision &&
+            (testAutoEnabled[body] ||
+             headlandResumeTest[body]);
+
+        if (restoreTest && testAutoEnabled[body])
+            headlandResumeTestTarget[body] =
+                testTargetHeightSpin[body]->value();
+
+        if (!restoreTest)
+            headlandResumeTestTarget[body] = 0;
+
+        headlandResumeVision[body] = restoreVision;
+        headlandResumeTest[body] = restoreTest;
+
         headlandMaximum[body] =
             bodyCalibration[body].realMaximumHeightMm;
 
-        if (selected[body] && testModeLabels[body])
-            testModeLabels[body]->setText("Modo: CABECERA - SUBIDA");
+        if (selected[body])
+        {
+            qInfo() << "[CABECERA] CUERPO:" << body + 1
+                    << "OBJETIVO MAXIMO:" << headlandMaximum[body];
+
+            if (testModeLabels[body])
+                testModeLabels[body]->setText(
+                    "Modo: CABECERA - SUBIDA");
+        }
     }
 
     testAutoEnabled.fill(false);
@@ -20789,7 +20917,9 @@ void MainWindow::finishHeadland()
             testModeLabels[body]->setText(
                 headlandResumeVision[body]
                     ? "Modo: ESPERANDO AUTO VISION"
-                    : "Modo: MANUAL");
+                    : headlandResumeTest[body]
+                        ? "Modo: ESPERANDO AUTO TEST"
+                        : "Modo: MANUAL");
     }
 
     headlandSelected.fill(false);
@@ -20804,6 +20934,9 @@ void MainWindow::updateHeadlandResume()
     bool pending = false;
 
     for (bool value : headlandResumeVision)
+        pending = pending || value;
+
+    for (bool value : headlandResumeTest)
         pending = pending || value;
 
     if (!pending)
@@ -20831,16 +20964,65 @@ void MainWindow::updateHeadlandResume()
     for (std::size_t body = 0;
          body < HagieState::BODY_COUNT; ++body)
     {
-        if (!headlandResumeVision[body])
+        if (!headlandResumeVision[body] &&
+            !headlandResumeTest[body])
             continue;
 
         const auto bs = state->getBodyState(body);
         const auto &real = realAnticipationBodies[body];
 
-        if (!headlandBodyReady(body, bs, nowMs))
+        if (!headlandBodyReady(body, bs, headlandNowMs()))
         {
             abortHeadland("CUERPO NO DISPONIBLE AL RETOMAR");
             return;
+        }
+
+        if (headlandResumeTest[body])
+        {
+            if (bs.encoder_timestamp_ms <= headlandResumeSinceMs)
+                continue;
+
+            auto *spin = testTargetHeightSpin[body];
+            const auto &cal = bodyCalibration[body];
+            const int target = headlandResumeTestTarget[body];
+
+            if (!bodyAutoReady(body) ||
+                !spin ||
+                target < cal.realMinimumHeightMm ||
+                target > cal.realMaximumHeightMm)
+            {
+                abortHeadland("AUTO TEST NO DISPONIBLE");
+                return;
+            }
+
+            spin->setRange(
+                cal.realMinimumHeightMm,
+                cal.realMaximumHeightMm);
+
+            spin->setValue(target);
+
+            testVisionAutoEnabled[body] = false;
+            testAutoEnabled[body] = true;
+            headlandResumeTest[body] = false;
+
+            if (testModeLabels[body])
+            {
+                testModeLabels[body]->setText("Modo: AUTO TEST");
+                testModeLabels[body]->setStyleSheet(
+                    "font-weight: bold; color: green;");
+            }
+
+            if (testDownButtons[body])
+                testDownButtons[body]->setEnabled(false);
+
+            if (testUpButtons[body])
+                testUpButtons[body]->setEnabled(false);
+
+            qInfo() << "[CABECERA] AUTO TEST RECUPERADO"
+                    << body + 1
+                    << "OBJETIVO:" << target;
+
+            continue;
         }
 
         if (!system.vision_running ||
@@ -20894,7 +21076,7 @@ void MainWindow::updateHeadlandResume()
 }
 
 
-bool MainWindow::cameraAutoReady(std::size_t body) const
+bool MainWindow::bodyAutoReady(std::size_t body) const
 {
     if (body >= HagieState::BODY_COUNT ||
         headlandActive ||
@@ -20911,11 +21093,14 @@ bool MainWindow::cameraAutoReady(std::size_t body) const
         system.system_faults != 0)
         return false;
 
-    return headlandBodyReady(body, bs, headlandNowMs());
+    return headlandBodyReady(body, bs, headlandNowMs()) &&
+           bs.height_mm <= bodyCalibration[body].realMaximumHeightMm;
 }
 
 void MainWindow::refreshCameraOperationControls()
 {
+    refreshTestOperationControls();
+
     if (cameraHeadlandButton && headlandButton)
     {
         cameraHeadlandButton->setText(
@@ -20961,7 +21146,7 @@ void MainWindow::refreshCameraOperationControls()
                     ? QString("TEST: %1 mm").arg(spin->value())
                     : QString("TEST: --- mm"));
 
-    const bool ready = cameraAutoReady(body);
+    const bool ready = bodyAutoReady(body);
 
     const auto &cal = bodyCalibration[body];
 
@@ -20997,6 +21182,7 @@ void MainWindow::refreshCameraOperationControls()
         cameraManualModeButton,
         !headlandActive &&
         !headlandResumeVision[body] &&
+        !headlandResumeTest[body] &&
         !testAutoEnabled[body] &&
         !testVisionAutoEnabled[body]);
 
@@ -21007,4 +21193,74 @@ void MainWindow::refreshCameraOperationControls()
     paintMode(
         cameraAutoVisionModeButton,
         testVisionAutoEnabled[body]);
+}
+
+
+void MainWindow::refreshTestOperationControls()
+{
+    for (std::size_t body = 0;
+         body < HagieState::BODY_COUNT; ++body)
+    {
+        if (!testManualButtons[body] ||
+            !testAutoButtons[body] ||
+            !testVisionAutoButtons[body])
+            continue;
+
+        const bool ready = bodyAutoReady(body);
+
+        const auto *spin = testTargetHeightSpin[body];
+        const auto &cal = bodyCalibration[body];
+
+        const bool targetValid =
+            spin &&
+            spin->value() >= cal.realMinimumHeightMm &&
+            spin->value() <= cal.realMaximumHeightMm;
+
+        testManualButtons[body]->setEnabled(!headlandActive);
+
+        testAutoButtons[body]->setEnabled(
+            ready && targetValid);
+
+        testVisionAutoButtons[body]->setEnabled(
+            ready && isBodyCoveredByActiveCamera(body));
+
+        const bool autoTest = testAutoEnabled[body];
+        const bool autoVision = testVisionAutoEnabled[body];
+
+        const bool manual =
+            !headlandActive &&
+            !headlandResumeVision[body] &&
+            !headlandResumeTest[body] &&
+            !autoTest &&
+            !autoVision;
+
+        auto paint = [](QPushButton *button, bool active)
+        {
+            const QString style = active
+                ? QString("font-weight: bold; background-color: lightgreen;")
+                : QString("");
+
+            if (button->styleSheet() != style)
+                button->setStyleSheet(style);
+        };
+
+        paint(testManualButtons[body], manual);
+        paint(testAutoButtons[body], autoTest);
+        paint(testVisionAutoButtons[body], autoVision);
+
+        if (!testModeLabels[body])
+            continue;
+
+        const QString mode = testModeLabels[body]->text();
+
+        if (manual &&
+            (mode.startsWith("Modo: AUTO") ||
+             mode.startsWith("Modo: CABECERA") ||
+             mode.startsWith("Modo: ESPERANDO")))
+        {
+            testModeLabels[body]->setText("Modo: MANUAL");
+            testModeLabels[body]->setStyleSheet(
+                "font-weight: bold;");
+        }
+    }
 }

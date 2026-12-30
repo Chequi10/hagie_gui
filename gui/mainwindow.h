@@ -971,6 +971,12 @@ private:
     std::array<bool, HagieState::BODY_COUNT>
         headlandResumeVision {};
 
+    std::array<bool, HagieState::BODY_COUNT>
+        headlandResumeTest {};
+
+    std::array<int, HagieState::BODY_COUNT>
+        headlandResumeTestTarget {};
+
     std::array<int, HagieState::BODY_COUNT>
         headlandMaximum {};
 
@@ -1254,9 +1260,11 @@ private:
 
     QLabel *cameraSpeedValueLabel = nullptr;
     QLabel *cameraSpeedSourceLabel = nullptr;
+    bool cameraInfoVisible = false;
 
     void refreshCameraOperationControls();
-    bool cameraAutoReady(std::size_t body) const;
+    void refreshTestOperationControls();
+    bool bodyAutoReady(std::size_t body) const;
     QLabel *configSpeedCalibrationStatusLabel = nullptr;
     QPushButton *configSpeedCalibrationStartButton = nullptr;
     QPushButton *configSpeedCalibrationFinishButton = nullptr;
