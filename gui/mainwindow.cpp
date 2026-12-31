@@ -1,3 +1,5 @@
+#include <QStandardItemModel>
+#include "../core/height_reference_mode.h"
 #include "../core/headland_control.h"
 #include <QCheckBox>
 #include <QProcess>
@@ -9343,6 +9345,90 @@ QWidget *MainWindow::createConfigurationPage()
     speedPanojasSeparator->setFrameShape(QFrame::HLine);
     speedPanojasSeparator->setFrameShadow(QFrame::Sunken);
     tasselVerificationPageLayout->addWidget(speedPanojasSeparator);
+
+    // ========================================================
+    // REFERENCIA DE ALTURA
+    // ========================================================
+
+    QLabel *heightReferenceTitle =
+        new QLabel("REFERENCIA DE ALTURA");
+
+    heightReferenceTitle->setAlignment(Qt::AlignCenter);
+    heightReferenceTitle->setStyleSheet(
+        "font-size: 16px; font-weight: bold;");
+
+    tasselVerificationPageLayout->addWidget(
+        heightReferenceTitle);
+
+    auto *heightReferenceLayout = new QHBoxLayout();
+
+    configHeightReferenceCombo = new QComboBox();
+
+    configHeightReferenceCombo->addItem(
+        "FOLLAJE (P95)",
+        height_reference::toConfigValue(
+            height_reference::Mode::Foliage));
+
+    configHeightReferenceCombo->addItem(
+        "PANOJAS",
+        height_reference::toConfigValue(
+            height_reference::Mode::Tassels));
+
+    configHeightReferenceCombo->addItem(
+        "MIXTO",
+        height_reference::toConfigValue(
+            height_reference::Mode::Mixed));
+
+    auto *referenceModel =
+        qobject_cast<QStandardItemModel *>(
+            configHeightReferenceCombo->model());
+
+    if (referenceModel)
+    {
+        for (int i = 0;
+             i < configHeightReferenceCombo->count();
+             ++i)
+        {
+            const auto mode =
+                height_reference::fromConfigValue(
+                    configHeightReferenceCombo
+                        ->itemData(i).toInt());
+
+            if (auto *item = referenceModel->item(i))
+                item->setEnabled(
+                    height_reference::isImplemented(mode));
+        }
+    }
+    else
+    {
+        configHeightReferenceCombo->setEnabled(false);
+    }
+
+    heightReferenceLayout->addWidget(
+        new QLabel("Referencia de corte:"));
+
+    heightReferenceLayout->addWidget(
+        configHeightReferenceCombo);
+
+    heightReferenceLayout->addStretch();
+
+    tasselVerificationPageLayout->addLayout(
+        heightReferenceLayout);
+
+    auto *referenceStatus = new QLabel(
+        "PANOJAS y MIXTO: en desarrollo");
+
+    referenceStatus->setStyleSheet(
+        "color: #984500;");
+
+    tasselVerificationPageLayout->addWidget(
+        referenceStatus);
+
+    QFrame *referenceSeparator = new QFrame();
+    referenceSeparator->setFrameShape(QFrame::HLine);
+
+    tasselVerificationPageLayout->addWidget(
+        referenceSeparator);
 
     QLabel *panojasSectionTitle = new QLabel(
         "VERIFICACIÓN DE PANOJAS"
@@ -18855,6 +18941,22 @@ void MainWindow::saveConfiguration()
      * Verificación de panojas
      * ========================================================
      */
+    settings.beginGroup("HeightReference");
+
+    const auto heightReferenceMode =
+        height_reference::modeForCurrentBuild(
+            height_reference::fromConfigValue(
+                configHeightReferenceCombo
+                    ? configHeightReferenceCombo
+                        ->currentData().toInt()
+                    : 0));
+
+    settings.setValue(
+        "mode",
+        height_reference::toConfigValue(heightReferenceMode));
+
+    settings.endGroup();
+
     settings.beginGroup(
         "TasselVerification"
     );
@@ -19792,6 +19894,26 @@ void MainWindow::loadConfiguration()
      * Verificación de panojas
      * ========================================================
      */
+    settings.beginGroup("HeightReference");
+
+    const auto heightReferenceMode =
+        height_reference::modeForCurrentBuild(
+            height_reference::fromConfigValue(
+                settings.value("mode", 0).toInt()));
+
+    settings.endGroup();
+
+    if (configHeightReferenceCombo)
+    {
+        const int index =
+            configHeightReferenceCombo->findData(
+                height_reference::toConfigValue(
+                    heightReferenceMode));
+
+        configHeightReferenceCombo->setCurrentIndex(
+            index >= 0 ? index : 0);
+    }
+
     settings.beginGroup(
         "TasselVerification"
     );

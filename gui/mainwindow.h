@@ -891,6 +891,9 @@ private:
     */
     QComboBox *configVisionSourceCombo = nullptr;
 
+    // Referencia de altura independiente de la fuente 3D.
+    QComboBox *configHeightReferenceCombo = nullptr;
+
     QCheckBox *configTasselDetectionCheck = nullptr;
 
     bool tasselDetectionEnabled = false;
