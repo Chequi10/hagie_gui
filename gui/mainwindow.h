@@ -14,6 +14,7 @@
 #include "ai/yolo_inference_worker.h"
 #include "core/hagie_state.h"
 #include "vision/vision_3d_processor.h"
+#include "vision/tassel_height_estimator.h"
 #include "vision/rgb_camera_worker.h"
 #include "vision/zed_svo_point_cloud_source.h"
 #include "vision/simulated_rgb_frame_source.h"
@@ -1041,6 +1042,26 @@ private:
         std::uint64_t,
         RgbCameraWorker::CAMERA_COUNT
     > lastConsumedYoloTimestamp {};
+
+    struct TasselHeightCameraFrame
+    {
+        tassel_height::FrameEstimate estimates {};
+
+        std::vector<TasselDetector::Detection>
+            detections;
+
+
+        std::uint64_t timestamp_ms = 0;
+
+        std::chrono::steady_clock::time_point
+            receivedAt {};
+    };
+
+    std::array<
+        TasselHeightCameraFrame,
+        Vision3DProcessor::CAMERA_COUNT
+    > tasselHeightFrames {};
+
 
     ZedSvoPointCloudSource::PlaybackControlPtr
         svoPlaybackControl;

@@ -3763,6 +3763,14 @@ void MainWindow::updateCameraPage()
     const bool showHeights =
         visionMode >= 1 && visionMode <= 3;
 
+    if (visionMode != 2 ||
+        !tasselDetectionEnabled ||
+        !yoloInferenceWorker.isRunning())
+    {
+        tasselHeightFrames = {};
+    }
+
+
     if (cameraHeightPanel != nullptr)
         cameraHeightPanel->setVisible(showHeights);
 
@@ -3957,6 +3965,49 @@ void MainWindow::updateCameraPage()
             else
             {
                 diagnostic += "\nSIN DIAGNOSTICO ACTUAL";
+            }
+
+
+            if (visionMode == 2 &&
+                selectedRgbCamera < tasselHeightFrames.size() &&
+                cameraDiagnosticBody < tassel_height::BODY_COUNT)
+            {
+                const auto& frame =
+                    tasselHeightFrames[selectedRgbCamera];
+
+                const auto& measurement =
+                    frame.estimates[cameraDiagnosticBody];
+
+                const bool freshTasselHeight =
+                    frame.timestamp_ms != 0 &&
+                    perfNow >= frame.receivedAt &&
+                    perfNow - frame.receivedAt <=
+                        std::chrono::seconds(1);
+
+                diagnostic += QString(
+                    "\nPANOJAS - CAMARA %1: ")
+                    .arg(selectedRgbCamera + 1);
+
+                if (!tasselDetectionEnabled ||
+                    !yoloInferenceWorker.isRunning())
+                {
+                    diagnostic += "IA DETENIDA";
+                }
+                else if (!freshTasselHeight)
+                {
+                    diagnostic += "SIN DATOS 3D RECIENTES";
+                }
+                else if (!measurement.valid)
+                {
+                    diagnostic += "SIN PANOJAS 3D VALIDAS";
+                }
+                else
+                {
+                    diagnostic += QString(
+                        "%1 mm | Panojas validas: %2")
+                        .arg(measurement.height_mm, 0, 'f', 0)
+                        .arg(qulonglong(measurement.sample_count));
+                }
             }
 
             cameraDiagnosticLabel->setText(diagnostic);
@@ -4323,6 +4374,53 @@ void MainWindow::updateCameraPage()
                 std::move(
                     validDetections
                 );
+
+            // Altura por panojas: diagnostico independiente.
+            // No modifica el contador, V5 ni las consignas.
+            if (realYoloMode &&
+                inferenceMode &&
+                cloud3DValid &&
+                cameraResult.timestamp_ms != 0 &&
+                cloudTimestampMs == cameraResult.timestamp_ms)
+            {
+                std::vector<
+                    tassel_height::Observation
+                > observations;
+
+                observations.reserve(
+                    cameraResult.detections.size());
+
+                for (const auto& detection :
+                     cameraResult.detections)
+                {
+                    observations.push_back({
+                        detection.body_index,
+                        detection.position_z,
+                        detection.position_3d_valid
+                    });
+                }
+
+                auto& measurement =
+                    tasselHeightFrames[camera];
+
+                measurement.estimates =
+                    tassel_height::estimate(observations);
+
+                measurement.detections =
+                    cameraResult.detections;
+
+
+                measurement.timestamp_ms =
+                    cameraResult.timestamp_ms;
+
+                measurement.receivedAt =
+                    std::chrono::steady_clock::now();
+            }
+            else
+            {
+                tasselHeightFrames[camera] = {};
+            }
+
         }
 
         else
@@ -4779,6 +4877,84 @@ void MainWindow::updateCameraPage()
                 detection.height
             );
         }
+
+        // Etiquetas 3D de diagnostico.
+        // Solo para detecciones del mismo frame RGB.
+        if (cameraInfoVisible &&
+            visionMode == 2 &&
+            selectedRgbCamera < tasselHeightFrames.size())
+        {
+            const auto& measurement =
+                tasselHeightFrames[selectedRgbCamera];
+
+            if (measurement.timestamp_ms != 0 &&
+                measurement.timestamp_ms == frame.timestamp_ms &&
+                measurement.timestamp_ms ==
+                    detectionResult.timestamp_ms)
+            {
+                QFont font = painter.font();
+
+                font.setBold(true);
+                font.setPixelSize(
+                    std::max(24, displayImage.height() / 22));
+
+                painter.setFont(font);
+
+                const int padding = 5;
+
+                for (const auto& detection :
+                     measurement.detections)
+                {
+                    if (!detection.position_3d_valid ||
+                        detection.body_index >= 6 ||
+                        !std::isfinite(detection.position_z) ||
+                        detection.position_z <= 0.0f)
+                    {
+                        continue;
+                    }
+
+                    const QString caption =
+                        QString("C%1 | %2 mm")
+                        .arg(detection.body_index + 1)
+                        .arg(detection.position_z, 0, 'f', 0);
+
+                    const QRect bounds =
+                        painter.boundingRect(
+                            displayImage.rect(),
+                            Qt::AlignLeft | Qt::TextSingleLine,
+                            caption);
+
+                    const int width =
+                        bounds.width() + padding * 2;
+
+                    const int height =
+                        bounds.height() + padding * 2;
+
+                    const int x = std::clamp(
+                        detection.x, 0,
+                        std::max(0, displayImage.width() - width));
+
+                    const int y = std::clamp(
+                        detection.y - height, 0,
+                        std::max(0, displayImage.height() - height));
+
+                    const QRect labelRect(
+                        x, y, width, height);
+
+                    painter.fillRect(
+                        labelRect, QColor(0, 0, 0, 230));
+
+                    painter.setPen(QColor(57, 255, 20));
+
+                    painter.drawText(
+                        labelRect.adjusted(
+                            padding, 0, -padding, 0),
+                        Qt::AlignLeft | Qt::AlignVCenter,
+                        caption);
+                }
+            }
+        }
+
 
 
     }
@@ -10522,6 +10698,7 @@ QWidget *MainWindow::createConfigurationPage()
             lastConsumedYoloTimestamp.fill(
                 0
             );
+            tasselHeightFrames = {};
 
             tasselCounter.reset();
             tasselVerifier.reset();
@@ -11451,6 +11628,7 @@ QWidget *MainWindow::createConfigurationPage()
         yoloInferenceWorker.clearVideoCamera();
 
         lastConsumedYoloTimestamp.fill(0);
+        tasselHeightFrames = {};
         tasselCounter.reset();
         tasselVerifier.reset();
 
@@ -11511,6 +11689,7 @@ QWidget *MainWindow::createConfigurationPage()
         videoRgbActive = false;
         videoFrameCache.reset();
         lastConsumedYoloTimestamp.fill(0);
+        tasselHeightFrames = {};
         tasselCounter.reset();
         tasselVerifier.reset();
     };
@@ -11580,6 +11759,7 @@ QWidget *MainWindow::createConfigurationPage()
             yoloInferenceWorker.clearVideoCamera();
 
             lastConsumedYoloTimestamp.fill(0);
+            tasselHeightFrames = {};
             tasselCounter.reset();
             tasselVerifier.reset();
 
