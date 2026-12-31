@@ -700,6 +700,8 @@ void MainWindow::updateTestPage()
                 : 1000
         );
 
+        applySelectedHeightReference(body, bodyState, nowMs);
+
         bool visionFresh =
             bodyState.vision_valid &&
             bodyState.vision_timestamp_ms != 0 &&
@@ -2305,7 +2307,8 @@ QWidget *MainWindow::createDashboardPage()
         "Objetivo V5",
         "Encoder",
         "SUBIR (mA)",
-        "BAJAR (mA)"
+        "BAJAR (mA)",
+        "Panojas"
     };
 
     const char *curveColors[] = {
@@ -2315,10 +2318,11 @@ QWidget *MainWindow::createDashboardPage()
         "#00aac8",
         "#1e5adc",
         "#009b46",
-        "#e68714"
+        "#e68714",
+        "#c05000"
     };
 
-    for (int curve = 0; curve < 7; ++curve)
+    for (int curve = 0; curve < 8; ++curve)
     {
         QCheckBox *check =
             new QCheckBox(curveNames[curve]);
@@ -3742,6 +3746,173 @@ void MainWindow::recoverCameras()
 }
 
 
+VisionHeightSource::BodyVisionResult
+MainWindow::getTasselHeightReference(
+    std::size_t body,
+    std::size_t camera,
+    std::uint64_t nowMs
+) const
+{
+    if (body >= tassel_height::BODY_COUNT ||
+        camera >= tasselHeightFrames.size() ||
+        !vision3DProcessor ||
+        !configVisionSourceCombo ||
+        configVisionSourceCombo->currentIndex() != 2 ||
+        !tasselDetectionEnabled ||
+        !yoloInferenceWorker.isRunning())
+    {
+        return {};
+    }
+
+    const auto config =
+        vision3DProcessor->getCameraConfig(camera);
+
+    if (!config.enabled ||
+        !config.body_enabled[body])
+    {
+        return {};
+    }
+
+    const auto& frame =
+        tasselHeightFrames[camera];
+
+    const auto& measurement =
+        frame.estimates[body];
+
+    const auto receivedMs =
+        static_cast<std::uint64_t>(
+            std::chrono::duration_cast<
+                std::chrono::milliseconds>(
+                    frame.receivedAt.time_since_epoch()
+                ).count());
+
+    return height_reference::fromTassels({
+        static_cast<int>(camera),
+        frame.timestamp_ms,
+        receivedMs,
+        measurement.height_mm,
+        measurement.valid
+    }, nowMs);
+}
+
+
+height_reference::Mode
+MainWindow::activeHeightReferenceMode() const
+{
+    return selectedHeightReferenceMode;
+}
+
+
+VisionHeightSource::BodyVisionResult
+MainWindow::getSelectedHeightReference(
+    std::size_t body,
+    const VisionHeightSource::BodyVisionResult& foliage,
+    std::uint64_t nowMs
+) const
+{
+    const auto mode = activeHeightReferenceMode();
+
+    if (mode == height_reference::Mode::Foliage)
+        return foliage;
+
+    if (mode != height_reference::Mode::Tassels)
+        return {};
+
+    return getTasselReferenceForBody(
+        body, foliage, nowMs);
+}
+
+
+VisionHeightSource::BodyVisionResult
+MainWindow::getTasselReferenceForBody(
+    std::size_t body,
+    const VisionHeightSource::BodyVisionResult& foliage,
+    std::uint64_t nowMs
+) const
+{
+    if (body >= realAnticipationBodies.size())
+        return {};
+
+    const auto& real = realAnticipationBodies[body];
+
+    // Conservar la camara durante la sesion de V5.
+    if (real.realAnticipationInitialized &&
+        real.realAnticipationLastCamera >= 0)
+    {
+        return getTasselHeightReference(
+            body,
+            static_cast<std::size_t>(
+                real.realAnticipationLastCamera),
+            nowMs);
+    }
+
+    // Priorizar la misma camara utilizada por el follaje.
+    if (foliage.camera_index >= 0)
+    {
+        const auto reference =
+            getTasselHeightReference(
+                body,
+                static_cast<std::size_t>(
+                    foliage.camera_index),
+                nowMs);
+
+        if (reference.capture_timestamp_ms != 0)
+            return reference;
+    }
+
+    // Si no existe una camara de referencia,
+    // buscar una captura reciente de una camara asignada.
+    for (std::size_t camera = 0;
+         camera < tasselHeightFrames.size();
+         ++camera)
+    {
+        const auto reference =
+            getTasselHeightReference(
+                body, camera, nowMs);
+
+        if (reference.capture_timestamp_ms != 0)
+            return reference;
+    }
+
+    return {};
+}
+
+
+void MainWindow::applySelectedHeightReference(
+    std::size_t body,
+    HagieState::BodyState& bodyState,
+    std::uint64_t nowMs
+) const
+{
+    // Camino original: no modificar absolutamente nada.
+    if (activeHeightReferenceMode() ==
+        height_reference::Mode::Foliage)
+    {
+        return;
+    }
+
+    VisionHeightSource::BodyVisionResult reference {};
+
+    if (visionHeightSource &&
+        body < VisionHeightSource::BODY_COUNT)
+    {
+        const auto result =
+            visionHeightSource->getResult();
+
+        reference =
+            getSelectedHeightReference(
+                body, result.bodies[body], nowMs);
+    }
+
+    // Modificar exclusivamente la copia local.
+    // No modificar HagieState compartido.
+    bodyState.vision_height_mm = reference.height_mm;
+    bodyState.vision_valid = reference.valid;
+    bodyState.vision_timestamp_ms =
+        reference.capture_timestamp_ms;
+}
+
+
 void MainWindow::updateCameraPage()
 {
     if (cameraRecoveryInProgress)
@@ -3978,11 +4149,14 @@ void MainWindow::updateCameraPage()
                 const auto& measurement =
                     frame.estimates[cameraDiagnosticBody];
 
+                const auto reference =
+                    getTasselHeightReference(
+                        cameraDiagnosticBody,
+                        selectedRgbCamera,
+                        nowMs);
+
                 const bool freshTasselHeight =
-                    frame.timestamp_ms != 0 &&
-                    perfNow >= frame.receivedAt &&
-                    perfNow - frame.receivedAt <=
-                        std::chrono::seconds(1);
+                    reference.capture_timestamp_ms != 0;
 
                 diagnostic += QString(
                     "\nPANOJAS - CAMARA %1: ")
@@ -3997,7 +4171,7 @@ void MainWindow::updateCameraPage()
                 {
                     diagnostic += "SIN DATOS 3D RECIENTES";
                 }
-                else if (!measurement.valid)
+                else if (!reference.valid)
                 {
                     diagnostic += "SIN PANOJAS 3D VALIDAS";
                 }
@@ -4005,7 +4179,7 @@ void MainWindow::updateCameraPage()
                 {
                     diagnostic += QString(
                         "%1 mm | Panojas validas: %2")
-                        .arg(measurement.height_mm, 0, 'f', 0)
+                        .arg(reference.height_mm)
                         .arg(qulonglong(measurement.sample_count));
                 }
             }
@@ -6412,6 +6586,15 @@ QWidget *MainWindow::createTestsPage()
                 if (headlandActive)
                     return;
 
+                if (!height_reference::allowsAutomaticOutput(
+                        activeHeightReferenceMode()))
+                {
+                    qWarning()
+                        << "[PANOJAS] SALIDA AUTOMATICA INHIBIDA";
+                    return;
+                }
+
+
                 headlandResumeVision[body] = false;
                 headlandResumeTest[body] = false;
 
@@ -6444,6 +6627,8 @@ QWidget *MainWindow::createTestsPage()
                             ? configVisionDataTimeoutSpin->value()
                             : 1000
                     );
+
+                applySelectedHeightReference(body, bodyState, nowMs);
 
                 bool visionFresh =
                     bodyState.vision_valid &&
@@ -7054,6 +7239,8 @@ QWidget *MainWindow::createTestsPage()
                                 ? configVisionDataTimeoutSpin->value()
                                 : 1000
                         );
+
+                    applySelectedHeightReference(body, bodyState, nowMs);
 
                     bool visionFresh =
                         bodyState.vision_valid &&
@@ -9592,13 +9779,97 @@ QWidget *MainWindow::createConfigurationPage()
         heightReferenceLayout);
 
     auto *referenceStatus = new QLabel(
-        "PANOJAS y MIXTO: en desarrollo");
+        "PANOJAS: prueba V5 sin salida. MIXTO: en desarrollo");
 
     referenceStatus->setStyleSheet(
         "color: #984500;");
 
     tasselVerificationPageLayout->addWidget(
         referenceStatus);
+
+    connect(
+        configHeightReferenceCombo,
+        QOverload<int>::of(&QComboBox::currentIndexChanged),
+        this,
+        [this, referenceStatus](int index)
+        {
+            if (index < 0)
+                return;
+
+            const auto requested =
+                height_reference::fromConfigValue(
+                    configHeightReferenceCombo
+                        ->itemData(index).toInt());
+
+            if (requested == selectedHeightReferenceMode)
+                return;
+
+            bool busy = headlandActive;
+
+            for (std::size_t body = 0;
+                 body < HagieState::BODY_COUNT;
+                 ++body)
+            {
+                busy = busy ||
+                    testAutoEnabled[body] ||
+                    testVisionAutoEnabled[body] ||
+                    headlandResumeVision[body] ||
+                    headlandResumeTest[body];
+
+                if (state)
+                {
+                    const auto bs =
+                        state->getBodyState(body);
+
+                    busy = busy ||
+                        bs.auto_mode ||
+                        bs.valve_command != 0;
+                }
+            }
+
+            if (busy ||
+                !height_reference::isImplemented(requested))
+            {
+                const bool previous =
+                    configHeightReferenceCombo->blockSignals(true);
+
+                configHeightReferenceCombo->setCurrentIndex(
+                    configHeightReferenceCombo->findData(
+                        height_reference::toConfigValue(
+                            selectedHeightReferenceMode)));
+
+                configHeightReferenceCombo->blockSignals(previous);
+
+                referenceStatus->setText(
+                    "Detener los cuerpos antes de cambiar referencia.");
+
+                return;
+            }
+
+            // No mezclar muestras de distintas referencias.
+            for (std::size_t body = 0;
+                 body < HagieState::BODY_COUNT;
+                 ++body)
+            {
+                resetRealAnticipationHistory(body);
+
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
+            }
+
+            tasselHeightFrames = {};
+
+            selectedHeightReferenceMode = requested;
+
+            referenceStatus->setText(
+                requested == height_reference::Mode::Tassels
+                    ? "PANOJAS: prueba V5 sin salida automatica."
+                    : "FOLLAJE: control habitual.");
+
+            qInfo() << "[REFERENCIA ALTURA]"
+                << height_reference::toConfigValue(requested);
+        });
+
 
     QFrame *referenceSeparator = new QFrame();
     referenceSeparator->setFrameShape(QFrame::HLine);
@@ -15391,19 +15662,38 @@ void MainWindow::updateRealAnticipationBody(
     const auto system = state->getSystemState();
     const auto encoder = state->getBodyState(body);
 
-    if (headlandResumeVision[body] &&
+    const auto referenceMode =
+        activeHeightReferenceMode();
+
+    if (referenceMode == height_reference::Mode::Foliage &&
+        headlandResumeVision[body] &&
         encoder.vision_timestamp_ms <= headlandResumeSinceMs)
         return;
 
 
-    const auto result = visionHeightSource->getResult();
-    const auto& vision = result.bodies[body];
+    auto result = visionHeightSource->getResult();
 
     const uint64_t nowMs = static_cast<uint64_t>(
         std::chrono::duration_cast<
             std::chrono::milliseconds>(
                 std::chrono::steady_clock::now()
                     .time_since_epoch()).count());
+
+    if (referenceMode != height_reference::Mode::Foliage)
+    {
+        result.bodies[body] =
+            getSelectedHeightReference(
+                body, result.bodies[body], nowMs);
+
+        if (headlandResumeVision[body] &&
+            result.bodies[body].capture_timestamp_ms <=
+                headlandResumeSinceMs)
+        {
+            return;
+        }
+    }
+
+    const auto& vision = result.bodies[body];
 
     const int speedSource =
         configSpeedSourceCombo->currentData().toInt();
@@ -15862,6 +16152,12 @@ bool MainWindow::getValidatedV5Target(
 {
     targetMm = 0;
 
+    if (!height_reference::allowsAutomaticOutput(
+            activeHeightReferenceMode()))
+    {
+        return false;
+    }
+
     if (body >= realAnticipationBodies.size())
         return false;
 
@@ -15912,6 +16208,26 @@ bool MainWindow::getValidatedV5Target(
             std::chrono::milliseconds>(
                 std::chrono::steady_clock::now()
                     .time_since_epoch()).count());
+
+    if (activeHeightReferenceMode() !=
+        height_reference::Mode::Foliage)
+    {
+        const auto result =
+            visionHeightSource->getResult();
+
+        const auto reference =
+            getSelectedHeightReference(
+                body, result.bodies[body], nowMs);
+
+        if (!reference.valid ||
+            reference.camera_index !=
+                real.realAnticipationLastCamera ||
+            reference.capture_timestamp_ms <
+                real.realAnticipationLastCaptureMs)
+        {
+            return false;
+        }
+    }
 
     const auto fresh = [nowMs](
         uint64_t timestamp,
@@ -16422,6 +16738,17 @@ void MainWindow::updateDashboard()
                 sample.vision_valid =
                     d.valid && fresh &&
                     !d.playback_frame_valid;
+
+                const auto tasselReference =
+                    getTasselReferenceForBody(
+                        body, d, trendNowMs);
+
+                sample.tassel_mm =
+                    tasselReference.height_mm;
+
+                sample.tassel_valid =
+                    tasselReference.valid;
+
 
                 sample.encoder_mm = bodyState.height_mm;
 
@@ -21402,12 +21729,17 @@ void MainWindow::updateHeadlandResume()
             continue;
         }
 
+        auto visionBs = bs;
+
+        applySelectedHeightReference(
+            body, visionBs, nowMs);
+
         if (!system.vision_running ||
-            !bs.vision_valid ||
+            !visionBs.vision_valid ||
             !isBodyCoveredByActiveCamera(body) ||
-            bs.vision_timestamp_ms <= headlandResumeSinceMs ||
-            nowMs < bs.vision_timestamp_ms ||
-            nowMs - bs.vision_timestamp_ms > 500 ||
+            visionBs.vision_timestamp_ms <= headlandResumeSinceMs ||
+            nowMs < visionBs.vision_timestamp_ms ||
+            nowMs - visionBs.vision_timestamp_ms > 500 ||
             !real.realAnticipationInitialized ||
             real.realAnticipationResultTimestampMs <=
                 headlandResumeSinceMs)

@@ -51,6 +51,9 @@ public:
         double current_down_ma = 0.0;
 
         bool current_valid = false;
+
+        double tassel_mm = 0.0;
+        bool tassel_valid = false;
     };
 
     void addAnticipationSample(
@@ -114,8 +117,8 @@ private:
     bool anticipationMode = false;
     bool anticipationRealMode = false;
 
-    bool anticipationCurveVisible[7] = {
-        true, true, true, true, true, true, true
+    bool anticipationCurveVisible[8] = {
+        true, true, true, true, true, true, true, true
     };
 
     void paintAnticipation(QPainter &painter);

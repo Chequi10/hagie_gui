@@ -15,6 +15,7 @@
 #include "core/hagie_state.h"
 #include "vision/vision_3d_processor.h"
 #include "vision/tassel_height_estimator.h"
+#include "vision/height_reference_adapter.h"
 #include "vision/rgb_camera_worker.h"
 #include "vision/zed_svo_point_cloud_source.h"
 #include "vision/simulated_rgb_frame_source.h"
@@ -1061,6 +1062,42 @@ private:
         TasselHeightCameraFrame,
         Vision3DProcessor::CAMERA_COUNT
     > tasselHeightFrames {};
+
+    height_reference::Mode selectedHeightReferenceMode =
+        height_reference::Mode::Foliage;
+
+
+    height_reference::Mode
+    activeHeightReferenceMode() const;
+
+    VisionHeightSource::BodyVisionResult
+    getSelectedHeightReference(
+        std::size_t body,
+        const VisionHeightSource::BodyVisionResult& foliage,
+        std::uint64_t nowMs
+    ) const;
+
+    VisionHeightSource::BodyVisionResult
+    getTasselReferenceForBody(
+        std::size_t body,
+        const VisionHeightSource::BodyVisionResult& foliage,
+        std::uint64_t nowMs
+    ) const;
+
+    void applySelectedHeightReference(
+        std::size_t body,
+        HagieState::BodyState& bodyState,
+        std::uint64_t nowMs
+    ) const;
+
+
+    VisionHeightSource::BodyVisionResult
+    getTasselHeightReference(
+        std::size_t body,
+        std::size_t camera,
+        std::uint64_t nowMs
+    ) const;
+
 
 
     ZedSvoPointCloudSource::PlaybackControlPtr

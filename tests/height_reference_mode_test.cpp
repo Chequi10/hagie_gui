@@ -15,16 +15,20 @@ int main()
     assert(fromConfigValue(99) == Mode::Foliage);
 
     assert(isImplemented(Mode::Foliage));
-    assert(!isImplemented(Mode::Tassels));
+    assert(isImplemented(Mode::Tassels));
     assert(!isImplemented(Mode::Mixed));
 
     assert(modeForCurrentBuild(Mode::Tassels)
-           == Mode::Foliage);
+           == Mode::Tassels);
 
     assert(modeForCurrentBuild(Mode::Mixed)
            == Mode::Foliage);
 
-    std::cout << "[OK] 10 pruebas de referencia de altura\n";
+    assert(allowsAutomaticOutput(Mode::Foliage));
+    assert(!allowsAutomaticOutput(Mode::Tassels));
+    assert(!allowsAutomaticOutput(Mode::Mixed));
+
+    std::cout << "[OK] 13 pruebas de referencia de altura\n";
 
     return 0;
 }

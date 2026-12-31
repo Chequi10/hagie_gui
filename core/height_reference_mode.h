@@ -29,6 +29,14 @@ constexpr Mode fromConfigValue(int value) noexcept
 // sus algoritmos esten implementados y probados.
 constexpr bool isImplemented(Mode mode) noexcept
 {
+    return mode == Mode::Foliage ||
+           mode == Mode::Tassels;
+}
+
+// Permiso de salida automatica real.
+// Panojas se mantiene en prueba de diagnostico.
+constexpr bool allowsAutomaticOutput(Mode mode) noexcept
+{
     return mode == Mode::Foliage;
 }
 

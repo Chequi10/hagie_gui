@@ -869,7 +869,11 @@ void HeightTrendWidget::paintAnticipation(
 
         {&AnticipationSample::current_down_ma,
          &AnticipationSample::current_valid,
-         QColor(230, 135, 20), "BAJAR (mA)", true}
+         QColor(230, 135, 20), "BAJAR (mA)", true},
+
+        {&AnticipationSample::tassel_mm,
+         &AnticipationSample::tassel_valid,
+         QColor(192, 80, 0), "Altura panojas"}
     };
 
     painter.setPen(palette().text().color());
@@ -1169,7 +1173,7 @@ void HeightTrendWidget::paintAnticipation(
 void HeightTrendWidget::setAnticipationCurveVisible(
     int curve, bool visible)
 {
-    if (curve < 0 || curve >= 7)
+    if (curve < 0 || curve >= 8)
         return;
 
     anticipationCurveVisible[curve] = visible;
