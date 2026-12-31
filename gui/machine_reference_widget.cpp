@@ -4,6 +4,7 @@
 #include <QPaintEvent>
 #include <QFontMetrics>
 #include <algorithm>
+#include <cmath>
 
 
 MachineReferenceWidget::MachineReferenceWidget(
@@ -146,65 +147,69 @@ void MachineReferenceWidget::paintEvent(
     /*
      * Origen.
      */
-    const QPointF origin(
-        graphRect.center().x(),
-        graphRect.center().y()
-    );
+    // Extensiones del plano de la maquina.
+    double minX = -500.0;
+    double maxX =  500.0;
+    double minY = -400.0;
+    double maxY = 1000.0;
 
+    auto includePoint = [&](double x, double y)
+    {
+        if (!std::isfinite(x) || !std::isfinite(y))
+            return;
 
-    /*
-     * Determinar extensión necesaria.
-     *
-     * Como mínimo mostramos +/- 2000 mm.
-     */
-    double maxAbsX = 1.0;
-    double maxAbsY = 1.0;
+        minX = std::min(minX, x);
+        maxX = std::max(maxX, x);
+        minY = std::min(minY, y);
+        maxY = std::max(maxY, y);
+    };
 
-    for (const BodyRegion &region :
-         bodyRegions)
+    // Incluir todas las regiones.
+    for (const auto &region : bodyRegions)
     {
         if (!region.valid)
-        {
             continue;
-        }
 
-        maxAbsX =
-            std::max(
-                maxAbsX,
-                std::max(
-                    std::abs(region.xMinMm),
-                    std::abs(region.xMaxMm)
-                )
-            );
-
-        maxAbsY =
-            std::max(
-                maxAbsY,
-                std::max(
-                    std::abs(region.yMinMm),
-                    std::abs(region.yMaxMm)
-                )
-            );
+        includePoint(region.xMinMm, region.yMinMm);
+        includePoint(region.xMaxMm, region.yMaxMm);
     }
 
+    // Incluir todas las camaras habilitadas.
+    for (const auto &camera : cameraPositions)
+    {
+        if (camera.enabled)
+            includePoint(camera.xMm, camera.yMm);
+    }
 
-    /*
-     * Dejamos margen visual.
-     */
-    maxAbsX *= 1.15;
-    maxAbsY *= 1.15;
+    // Margen alrededor de los elementos.
+    const double padX =
+        std::max(150.0, (maxX - minX) * 0.10);
 
+    const double padY =
+        std::max(150.0, (maxY - minY) * 0.10);
 
+    minX -= padX;
+    maxX += padX;
+    minY -= padY;
+    maxY += padY;
+
+    // Escalas independientes para aprovechar la pantalla.
     const double scaleX =
-        (graphRect.width() * 0.5) /
-        maxAbsX;
+        graphRect.width() / (maxX - minX);
 
     const double scaleY =
-        (graphRect.height() * 0.5) /
-        maxAbsY;
+        graphRect.height() / (maxY - minY);
 
-    
+    const QPointF origin(
+        graphRect.left() - minX * scaleX,
+        graphRect.top() + maxY * scaleY
+    );
 
+    const double maxAbsX =
+        std::max(std::abs(minX), std::abs(maxX));
+
+    const double maxAbsY =
+        std::max(std::abs(minY), std::abs(maxY));
 
     /*
      * Conversión coordenadas máquina -> pantalla.
@@ -427,7 +432,14 @@ void MachineReferenceWidget::paintEvent(
      * ========================================================
      */
 
-    const double tickStepMm = 1000.0;
+    double tickStepX = 250.0;
+    double tickStepY = 500.0;
+
+    while (tickStepX * scaleX < 65.0)
+        tickStepX *= 2.0;
+
+    while (tickStepY * scaleY < 40.0)
+        tickStepY *= 2.0;
     const double tickSize = 5.0;
 
     QFont tickFont =
@@ -452,9 +464,9 @@ void MachineReferenceWidget::paintEvent(
     /*
      * Graduaciones del eje X.
      */
-    for (double xMm = tickStepMm;
+    for (double xMm = tickStepX;
          xMm <= maxAbsX;
-         xMm += tickStepMm)
+         xMm += tickStepX)
     {
         for (double sign : {-1.0, 1.0})
         {
@@ -466,6 +478,10 @@ void MachineReferenceWidget::paintEvent(
                     valueMm,
                     0.0
                 );
+
+            if (point.x() < graphRect.left() + 20 ||
+                point.x() > graphRect.right() - 20)
+                continue;
 
             painter.drawLine(
                 QPointF(
@@ -503,9 +519,9 @@ void MachineReferenceWidget::paintEvent(
     /*
      * Graduaciones del eje Y.
      */
-    for (double yMm = tickStepMm;
+    for (double yMm = tickStepY;
          yMm <= maxAbsY;
-         yMm += tickStepMm)
+         yMm += tickStepY)
     {
         for (double sign : {-1.0, 1.0})
         {
@@ -517,6 +533,10 @@ void MachineReferenceWidget::paintEvent(
                     0.0,
                     valueMm
                 );
+
+            if (point.y() < graphRect.top() + 20 ||
+                point.y() > graphRect.bottom() - 20)
+                continue;
 
             painter.drawLine(
                 QPointF(
@@ -701,7 +721,7 @@ void MachineReferenceWidget::paintEvent(
         painter.drawText(
             20,
             height() - 12,
-            "VERDE: región válida"
+            "VERDE: Y no negativo"
         );
 
         painter.setPen(

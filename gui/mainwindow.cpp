@@ -2861,37 +2861,49 @@ QWidget *MainWindow::createCamerasPage()
 
         label->setCursor(Qt::PointingHandCursor);
 
+        // Temporizador independiente para cada cuerpo.
+        auto *holdTimer = new QTimer(label);
+        holdTimer->setSingleShot(true);
+        holdTimer->setInterval(250);
+
         connect(label, &QPushButton::pressed,
-                this, [this, body, label]()
+                this, [this, body, holdTimer]()
         {
+            const bool alreadyVisible =
+                cameraDiagnosticBody == body &&
+                cameraRegionBoxButton &&
+                cameraRegionBoxButton->isChecked();
+
+            holdTimer->setProperty(
+                "hideRegionOnTimeout", alreadyVisible);
+
             cameraDiagnosticBody = body;
             refreshCameraOperationControls();
 
-            QTimer::singleShot(250, this, [this, body, label]()
-            {
-                if (!label->isDown() || cameraDiagnosticBody != body)
-                    return;
+            holdTimer->start();
+        });
 
-                if (cameraRegionButton)
-                    cameraRegionButton->setChecked(true);
+        connect(holdTimer, &QTimer::timeout,
+                this, [this, body, label, holdTimer]()
+        {
+            if (!label->isDown() ||
+                cameraDiagnosticBody != body)
+                return;
 
-                if (cameraRegionBoxButton)
-                    cameraRegionBoxButton->setChecked(true);
-            });
+            const bool visible =
+                !holdTimer->property(
+                    "hideRegionOnTimeout").toBool();
+
+            if (cameraRegionButton)
+                cameraRegionButton->setChecked(visible);
+
+            if (cameraRegionBoxButton)
+                cameraRegionBoxButton->setChecked(visible);
         });
 
         connect(label, &QPushButton::released,
-                this, [this, body]()
-        {
-            if (cameraDiagnosticBody != body)
-                return;
+                holdTimer, &QTimer::stop);
 
-            if (cameraRegionButton)
-                cameraRegionButton->setChecked(false);
-
-            if (cameraRegionBoxButton)
-                cameraRegionBoxButton->setChecked(false);
-        });
         label->setMinimumHeight(58);
 
         label->setStyleSheet(
@@ -4582,6 +4594,52 @@ void MainWindow::updateCameraPage()
     }
 
 
+    if (showRegion && synchronizedFrame)
+    {
+        const auto& region =
+            synchronizedFrame->result.bodies[
+                cameraDiagnosticBody];
+
+        const bool synchronized =
+            region.region_pixels &&
+            region.camera_index ==
+                static_cast<int>(selectedRgbCamera) &&
+            region.region_frame_timestamp_ms != 0 &&
+            region.region_frame_timestamp_ms ==
+                frame.timestamp_ms;
+
+        if (synchronized)
+        {
+            QPainter regionPainter(&displayImage);
+
+            QPen regionPen(QColor(255, 0, 255, 255));
+            regionPen.setWidth(3);
+
+            regionPainter.setPen(regionPen);
+
+            for (const auto& pixel : *region.region_pixels)
+            {
+                if (pixel.x >= 0 &&
+                    pixel.y >= 0 &&
+                    pixel.x < displayImage.width() &&
+                    pixel.y < displayImage.height())
+                {
+                    regionPainter.drawPoint(
+                        pixel.x, pixel.y);
+                }
+            }
+        }
+        else
+        {
+            QPainter regionPainter(&displayImage);
+            regionPainter.setPen(Qt::yellow);
+
+            regionPainter.drawText(
+                15, displayImage.height() - 20,
+                "REGION 3D: ESPERANDO DATOS SINCRONIZADOS");
+        }
+    }
+
     if (showRegionBox && synchronizedFrame)
     {
         const auto& region =
@@ -4614,21 +4672,35 @@ void MainWindow::updateCameraPage()
 
             painter.setClipRect(displayImage.rect());
 
-            QPen pen(QColor(30, 145, 255));
-            pen.setWidth(4);
-
-            painter.setPen(pen);
-
-            for (const auto& line :
-                 region.region_lines)
+            auto drawRegionLines = [&](const QPen &pen)
             {
-                painter.drawLine(
-                    QLineF(
-                        line.x1 * sx,
-                        line.y1 * sy,
-                        line.x2 * sx,
-                        line.y2 * sy));
-            }
+                painter.setPen(pen);
+
+                for (const auto& line :
+                     region.region_lines)
+                {
+                    painter.drawLine(
+                        QLineF(
+                            line.x1 * sx,
+                            line.y1 * sy,
+                            line.x2 * sx,
+                            line.y2 * sy));
+                }
+            };
+
+            // Contorno negro para alto contraste.
+            QPen outlinePen(Qt::black);
+            outlinePen.setWidth(12);
+            outlinePen.setCapStyle(Qt::RoundCap);
+
+            drawRegionLines(outlinePen);
+
+            // Linea amarilla visible a pleno sol.
+            QPen regionPen(QColor(255, 255, 0));
+            regionPen.setWidth(6);
+            regionPen.setCapStyle(Qt::RoundCap);
+
+            drawRegionLines(regionPen);
         }
         else
         {
@@ -4642,50 +4714,38 @@ void MainWindow::updateCameraPage()
         }
     }
 
-    if (showRegion && synchronizedFrame)
+    if (showRegionBox || showRegion)
     {
-        const auto& region =
-            synchronizedFrame->result.bodies[
-                cameraDiagnosticBody];
+        QPainter painter(&displayImage);
+        painter.setRenderHint(QPainter::Antialiasing, true);
 
-        const bool synchronized =
-            region.region_pixels &&
-            region.camera_index ==
-                static_cast<int>(selectedRgbCamera) &&
-            region.region_frame_timestamp_ms != 0 &&
-            region.region_frame_timestamp_ms ==
-                frame.timestamp_ms;
+        QFont font = painter.font();
+        font.setBold(true);
+        font.setPixelSize(
+            std::max(24, displayImage.width() / 50));
 
-        if (synchronized)
-        {
-            QPainter regionPainter(&displayImage);
+        painter.setFont(font);
 
-            QPen regionPen(QColor(255, 0, 255, 255));
-            regionPen.setWidth(2);
+        const QString text =
+            QString("CUERPO %1")
+                .arg(cameraDiagnosticBody + 1);
 
-            regionPainter.setPen(regionPen);
+        const QFontMetrics fm(font);
 
-            for (const auto& pixel : *region.region_pixels)
-            {
-                if (pixel.x >= 0 &&
-                    pixel.y >= 0 &&
-                    pixel.x < displayImage.width() &&
-                    pixel.y < displayImage.height())
-                {
-                    regionPainter.drawPoint(
-                        pixel.x, pixel.y);
-                }
-            }
-        }
-        else
-        {
-            QPainter regionPainter(&displayImage);
-            regionPainter.setPen(Qt::yellow);
+        const int w = fm.horizontalAdvance(text) + 30;
+        const int h = fm.height() + 16;
 
-            regionPainter.drawText(
-                15, displayImage.height() - 20,
-                "REGION 3D: ESPERANDO DATOS SINCRONIZADOS");
-        }
+        const QRect badge(
+            displayImage.width() - w - 15,
+            15, w, h);
+
+        painter.setBrush(Qt::black);
+        painter.setPen(QPen(Qt::yellow, 3));
+        painter.drawRoundedRect(badge, 6, 6);
+
+        painter.setPen(Qt::yellow);
+        painter.drawText(
+            badge, Qt::AlignCenter, text);
     }
 
     if (detectionResultValid)
@@ -4906,7 +4966,7 @@ QWidget *MainWindow::createFaultsPage()
 
         clearNoMovementButtons[body] =
             new QPushButton(
-                "Borrar NO_MOVEMENT"
+                "RECONOCER FALLA"
             );
 
         QPushButton *clearButton =
@@ -4922,6 +4982,20 @@ QWidget *MainWindow::createFaultsPage()
                 {
                     return;
                 }
+
+                if (headlandActive)
+                    abortHeadland("RECONOCIMIENTO DE FALLA");
+
+                testAutoEnabled[body] = false;
+                testVisionAutoEnabled[body] = false;
+                headlandResumeVision[body] = false;
+                headlandResumeTest[body] = false;
+
+                visionLossSinceMs[body] = 0;
+                spatialGapSinceMs[body] = 0;
+
+                stm32Worker->setValveCommand(
+                    static_cast<uint8_t>(body), 0);
 
                 stm32Worker->clearBodyFault(
                     static_cast<uint8_t>(body)
@@ -17362,18 +17436,19 @@ void MainWindow::updateFaultPage()
 
             /*
             * El botón solamente se habilita
-            * si existe realmente NO_MOVEMENT.
+            * si existe una falla recuperable.
             *
-            * Bit 0x04 = BODY_FAULT_NO_MOVEMENT.
+            * 0x04 = NO_MOVEMENT.
+            * 0x20 = TARGET_TIMEOUT.
             */
             if (clearNoMovementButtons[body] != nullptr)
             {
-                const bool hasNoMovement =
-                    (bodyState.faults & 0x04U) != 0;
+                const bool hasRecoverableFault =
+                    (bodyState.faults & 0x24U) != 0;
 
                 clearNoMovementButtons[body]
                     ->setEnabled(
-                        hasNoMovement
+                        hasRecoverableFault
                     );
             }
 
